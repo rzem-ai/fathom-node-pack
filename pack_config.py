@@ -1,6 +1,6 @@
-"""The config Fathom's Backend tab gives to paste into ComfyUI's settings, under Fathom > Pack config (FTH-146.4).
+"""The config a ComfyUI's Pack config tab in Fathom gives to paste into ComfyUI's settings, under Fathom > Pack config (FTH-146.4).
 
-The setting `Fathom.PackConfig` holds JSON: `{"fathom_pack_config": 1, "backend", "fingerprint", "nonce", "ciphertext"}`. The ciphertext is AES-256-GCM over the UTF-8 JSON plaintext under a key per Backend that only Fathom holds, with AAD `fathom-pack-config:1:<backend>`; the fingerprint is the first 16 bytes, in hex, of HMAC-SHA256 over the plaintext with the same key. The plaintext names the proxies a fetch may go through (`proxies`, each `type` http, https or socks5 with `host`, `port` and optional `username` and `password`), NordVPN's service credentials (`nordvpn`) and the source keys (`keys`: `civitai`, `huggingface`, `fal`, `replicate`).
+The setting `Fathom.PackConfig` holds JSON: `{"fathom_pack_config": 1, "comfyui", "fingerprint", "nonce", "ciphertext"}`. The ciphertext is AES-256-GCM over the UTF-8 JSON plaintext under a key per ComfyUI that only Fathom holds, with AAD `fathom-pack-config:1:<comfyui>`; the fingerprint is the first 16 bytes, in hex, of HMAC-SHA256 over the plaintext with the same key. The plaintext names the proxies a fetch may go through (`proxies`, each `type` http, https or socks5 with `host`, `port` and optional `username` and `password`), NordVPN's service credentials (`nordvpn`) and the source keys (`keys`: `civitai`, `huggingface`, `fal`, `replicate`).
 
 ComfyUI keeps the setting in `<user dir>/default/comfy.settings.json`, which the pack reads each time it needs the config, never from a request. Its user directory is the one ComfyUI reports. Opened values are returned to the one caller and never kept here, logged or answered.
 
@@ -38,16 +38,16 @@ TAG_BYTES = 16
 FINGERPRINT = re.compile(r"^[0-9a-f]{32}$")
 KEY_TEXT = re.compile(r"^[A-Za-z0-9_-]{43}=?$")
 BASE64 = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
-BACKEND = re.compile(r"^[\x21-\x7e]{1,200}$")
+COMFYUI = re.compile(r"^[\x21-\x7e]{1,200}$")
 # A key or a credential is visible ASCII with no spaces, as Fathom's own fetch holds a key to.
 TOKEN = re.compile(r"^[\x21-\x7e]+$")
 HOSTNAME = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 PROXY_TYPES = ("http", "https", "socks5")
 KEY_NAMES = ("civitai", "huggingface", "fal", "replicate")
 
-MISSING = "this Backend has no Fathom pack config: paste it from the Backend's Pack config tab in Fathom into ComfyUI's Settings, Fathom, Pack config"
-INVALID = "this Backend's Fathom pack config is not one Fathom made: paste it again from the Backend's Pack config tab in Fathom"
-WRONG_KEY = "the config key Fathom sent does not open this Backend's pack config, which is another Backend's or out of date: paste it again from the Backend's Pack config tab in Fathom"
+MISSING = "this ComfyUI has no Fathom pack config: paste it from the ComfyUI's Pack config tab in Fathom into ComfyUI's Settings, Fathom, Pack config"
+INVALID = "this ComfyUI's Fathom pack config is not one Fathom made: paste it again from the ComfyUI's Pack config tab in Fathom"
+WRONG_KEY = "the config key Fathom sent does not open this ComfyUI's pack config, which is another ComfyUI's or out of date: paste it again from the ComfyUI's Pack config tab in Fathom"
 
 
 class ConfigRefused(Refused):
@@ -95,7 +95,7 @@ def _decoded(text, length=None):
 
 
 def stored():
-    """The pasted config as it is stored, checked for its form: `{"backend", "fingerprint", "nonce", "ciphertext"}`. Raises `Missing` or `Invalid`."""
+    """The pasted config as it is stored, checked for its form: `{"comfyui", "fingerprint", "nonce", "ciphertext"}`. Raises `Missing` or `Invalid`."""
     path = settings_file()
     if path is None:
         raise Missing()
@@ -117,8 +117,8 @@ def stored():
             raise Invalid() from None
     if not isinstance(value, dict):
         raise Invalid()
-    version, backend, fingerprint = value.get("fathom_pack_config"), value.get("backend"), value.get("fingerprint")
-    if type(version) is not int or version != FORMAT or not isinstance(backend, str) or not BACKEND.fullmatch(backend):
+    version, comfyui, fingerprint = value.get("fathom_pack_config"), value.get("comfyui"), value.get("fingerprint")
+    if type(version) is not int or version != FORMAT or not isinstance(comfyui, str) or not COMFYUI.fullmatch(comfyui):
         raise Invalid()
     if not isinstance(fingerprint, str) or not FINGERPRINT.fullmatch(fingerprint):
         raise Invalid()
@@ -126,7 +126,7 @@ def stored():
     ciphertext = _decoded(value.get("ciphertext"))
     if len(ciphertext) <= TAG_BYTES:
         raise Invalid()
-    return {"backend": backend, "fingerprint": fingerprint, "nonce": nonce, "ciphertext": ciphertext}
+    return {"comfyui": comfyui, "fingerprint": fingerprint, "nonce": nonce, "ciphertext": ciphertext}
 
 
 def state():
@@ -197,12 +197,12 @@ def open_config(key):
         raise Refused(503, "this ComfyUI has no cryptography package, so the pack cannot open its config", "NO_CRYPTOGRAPHY")
     sealed = stored()
     try:
-        plaintext = AESGCM(key).decrypt(sealed["nonce"], sealed["ciphertext"], (AAD_PREFIX + sealed["backend"]).encode("utf-8"))
+        plaintext = AESGCM(key).decrypt(sealed["nonce"], sealed["ciphertext"], (AAD_PREFIX + sealed["comfyui"]).encode("utf-8"))
     except InvalidTag:
         raise WrongKey() from None
     fingerprint = hmac.new(key, plaintext, hashlib.sha256).digest()[:16].hex()
     if not hmac.compare_digest(fingerprint, sealed["fingerprint"]):
-        raise Invalid("this Backend's Fathom pack config carries a fingerprint that does not match what it holds: paste it again from the Backend's Pack config tab in Fathom")
+        raise Invalid("this ComfyUI's Fathom pack config carries a fingerprint that does not match what it holds: paste it again from the ComfyUI's Pack config tab in Fathom")
     try:
         plain = json.loads(plaintext.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):

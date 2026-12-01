@@ -1,4 +1,4 @@
-"""A fetch from CivitAI or Hugging Face straight to this Backend's disk, so a Download's bytes never cross Fathom's machine (FTH-65.3).
+"""A fetch from CivitAI or Hugging Face straight to this ComfyUI's disk, so a Download's bytes never cross Fathom's machine (FTH-65.3).
 
 Two POST routes behind the same token as every other, checked first:
 
@@ -203,7 +203,7 @@ def _route_of(body):
     """The route asked for, taken out of the body: `("none",)`, `("nordvpn", exit, port)` or `("proxy", name)`."""
     route, exit_host, port = body.pop("route", None), body.pop("exit", None), body.pop("port", None)
     if not isinstance(route, str) or not route:
-        raise Refused(422, "the route is none, nordvpn or the name of a proxy in this Backend's pack config", "ROUTE")
+        raise Refused(422, "the route is none, nordvpn or the name of a proxy in this ComfyUI's pack config", "ROUTE")
     if route == NONE:
         return (NONE,)
     if route == NORDVPN:
@@ -220,18 +220,18 @@ def _proxy_for(route, config):
     if route[0] == NORDVPN:
         nordvpn = config["nordvpn"]
         if nordvpn is None:
-            raise Refused(409, "this Backend's pack config holds no NordVPN credentials, so the nordvpn route cannot be taken", "ROUTE")
+            raise Refused(409, "this ComfyUI's pack config holds no NordVPN credentials, so the nordvpn route cannot be taken", "ROUTE")
         return {"name": "the NordVPN proxy", "public_only": True, "type": PROXY_SCHEME, "host": route[1], "port": route[2], "username": nordvpn["username"], "password": nordvpn["password"]}
     proxy = config["proxies"].get(route[1])
     if proxy is None:
-        raise Refused(422, f"the route{_shown(route[1])} is not a proxy in this Backend's pack config, so nothing was fetched", "ROUTE")
+        raise Refused(422, f"the route{_shown(route[1])} is not a proxy in this ComfyUI's pack config, so nothing was fetched", "ROUTE")
     return {"name": f"the proxy{_shown(route[1])}", "public_only": False, "type": proxy["type"], "host": proxy["host"], "port": proxy["port"], "username": proxy.get("username"), "password": proxy.get("password")}
 
 
 def _asked(body):
     """What one fetch was asked for. A body that still carries a key or a proxy, as a fetch before FETCH_VERSION 2 did, is refused."""
     if body.pop("key", None) is not None or body.pop("proxy", None) is not None:
-        raise Refused(422, "a fetch carries no key or proxy: they come from this Backend's pack config, named by the route")
+        raise Refused(422, "a fetch carries no key or proxy: they come from this ComfyUI's pack config, named by the route")
     route = _route_of(body)
     source = body.get("source")
     if source not in HOSTS:
@@ -250,7 +250,7 @@ async def _opened(request, source, route):
     config_key = pack_config.key_from(request)
     if config_key is None:
         if route[0] != NONE:
-            raise Refused(422, f"the route needs this Backend's config key in the {pack_config.KEY_HEADER} header, and the request carries none", "NO_CONFIG_KEY")
+            raise Refused(422, f"the route needs this ComfyUI's config key in the {pack_config.KEY_HEADER} header, and the request carries none", "NO_CONFIG_KEY")
         return None, None
     try:
         config = await _off_loop(pack_config.open_config, config_key)
@@ -483,7 +483,7 @@ async def _fetch(request, pack_dir):
     try:
         free = await _off_loop(_free, folder)
         if free < _cap(size):
-            raise Refused(507, f"not enough free space on the Backend: {_cap(size)} bytes needed (the file and 10%), {free} free", "SPACE")
+            raise Refused(507, f"not enough free space on the ComfyUI: {_cap(size)} bytes needed (the file and 10%), {free} free", "SPACE")
         folders, fd, temp, file_fd = await _off_loop(_begin_write, folder, name, NEW_FILE_MODE)
         file_open = True
         response = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})

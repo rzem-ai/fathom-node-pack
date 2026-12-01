@@ -1,11 +1,11 @@
-// The Fathom section of ComfyUI's settings panel: Settings, Fathom, Pack config, where the config copied from the Backend's Pack config tab in Fathom is pasted (FTH-146.4).
+// The Fathom section of ComfyUI's settings panel: Settings, Fathom, Pack config, where the config copied from the ComfyUI's Pack config tab in Fathom is pasted (FTH-146.4).
 // ComfyUI saves the value in its own settings file, which the pack reads server side; every secret in it is encrypted under a key only Fathom holds.
 // The field is the pack's own (FTH-153): a wide monospace text area with Paste and Clear and a line saying what the text is, drawn through ComfyUI's custom setting type,
 // a function `(name, setValue, value, attrs) => HTMLElement`. The value is the text as pasted, under the same id, so `pack_config.py` reads it unchanged.
 import { app } from "../../scripts/app.js";
 
 const SETTING = "Fathom.PackConfig";
-const FIELDS = ["fathom_pack_config", "backend", "fingerprint", "nonce", "ciphertext"];
+const FIELDS = ["fathom_pack_config", "comfyui", "fingerprint", "nonce", "ciphertext"];
 const STYLE_ID = "fathom-pack-config-style";
 const PASTE_BY_HAND = "This browser won't let ComfyUI read the clipboard here: click in the field and paste with Cmd-V or Ctrl-V.";
 
@@ -54,7 +54,7 @@ export function packConfigStatus(text) {
   }
   const missing = FIELDS.filter((field) => !present(config[field]));
   if (missing.length > 0) return { kind: "bad", text: `This isn't a Fathom Pack config: it has no ${missing.join(", ")}.` };
-  return { kind: "ok", text: `Pasted for Backend ${String(config.backend)}, fingerprint ${String(config.fingerprint).slice(0, 12)}.` };
+  return { kind: "ok", text: `Pasted for ComfyUI ${String(config.comfyui)}, fingerprint ${String(config.fingerprint).slice(0, 12)}.` };
 }
 
 function asText(value) {
@@ -72,7 +72,7 @@ function addStyle() {
 
 async function askToClear() {
   const dialog = app.extensionManager?.dialog;
-  const message = "The pack can't fetch through a proxy or use a source key until the config is pasted again from the Backend's Pack config tab in Fathom.";
+  const message = "The pack can't fetch through a proxy or use a source key until the config is pasted again from the ComfyUI's Pack config tab in Fathom.";
   if (typeof dialog?.confirm === "function") {
     return (await dialog.confirm({ title: "Clear the Pack config?", message, type: "default", key: "fathom-pack-config-clear" })) === true;
   }
@@ -89,14 +89,14 @@ function build() {
 
   const intro = document.createElement("p");
   intro.className = "fathom-pack-config-intro";
-  intro.textContent = "Copy the config from this Backend's Pack config tab in Fathom and paste it here. Its secrets stay encrypted; Fathom sends the key with each call.";
+  intro.textContent = "Copy the config from this ComfyUI's Pack config tab in Fathom and paste it here. Its secrets stay encrypted; Fathom sends the key with each call.";
 
   const textarea = document.createElement("textarea");
   textarea.rows = 8;
   textarea.spellcheck = false;
   textarea.autocomplete = "off";
   textarea.setAttribute("autocapitalize", "off");
-  textarea.placeholder = '{"fathom_pack_config": 1, "backend": "...", "fingerprint": "...", "nonce": "...", "ciphertext": "..."}';
+  textarea.placeholder = '{"fathom_pack_config": 1, "comfyui": "...", "fingerprint": "...", "nonce": "...", "ciphertext": "..."}';
 
   const bar = document.createElement("div");
   bar.className = "fathom-pack-config-bar";
@@ -160,7 +160,7 @@ function build() {
       return;
     }
     if (text.trim() === "") {
-      v.show({ kind: "bad", text: "The clipboard is empty: copy the config from the Backend's Pack config tab in Fathom first." });
+      v.show({ kind: "bad", text: "The clipboard is empty: copy the config from the ComfyUI's Pack config tab in Fathom first." });
       return;
     }
     textarea.value = text.trim();
@@ -210,7 +210,7 @@ app.registerExtension({
       name: "Pack config",
       type: render,
       defaultValue: "",
-      tooltip: "Paste the config from this Backend's Pack config tab in Fathom. Its secrets are encrypted; Fathom sends the key with each call.",
+      tooltip: "Paste the config from this ComfyUI's Pack config tab in Fathom. Its secrets are encrypted; Fathom sends the key with each call.",
     },
   ],
 });

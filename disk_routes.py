@@ -1,4 +1,4 @@
-"""Read-only routes on ComfyUI's server, through which Fathom scans this Backend's models (FTH-65.1).
+"""Read-only routes on ComfyUI's server, through which Fathom scans this ComfyUI's models (FTH-65.1).
 
 Every route is refused, with nothing read, unless the request's `X-Fathom-Token` header holds the token in the pack's
 token file, put there by the person from Fathom's Settings, compared in constant time. The token file is
@@ -9,7 +9,7 @@ token file, an unreadable one, one in a folder ComfyUI can write or one other us
 refused. On start the pack moves a `.fathom-token` an earlier pack read from its own folder to the token file
 (`move_folder_token`). The token is never logged and never answered.
 
-A path is absolute and plain (no empty, "." or ".." segment), inside one of the Backend's directories, has no segment
+A path is absolute and plain (no empty, "." or ".." segment), inside one of the ComfyUI's directories, has no segment
 below that directory starting with a dot, and is never reached through a symlinked folder. The directories are the
 model directories `.fathom-roots.json` beside the pack names, where an earlier Fathom wrote one, and otherwise ComfyUI's
 models directory and the directories of ComfyUI's own model folder types (`MODEL_TYPES`), as it reports them, either way
@@ -48,7 +48,7 @@ try:
 except ImportError:  # A ComfyUI older than its blake3 requirement: the version route says so, and Fathom scans over SFTP.
     blake3 = None
 
-# 2 adds `bytes`, `link`, a stat's identity and the workflows folder, which a Backend without SSH needs (FTH-65.4.2).
+# 2 adds `bytes`, `link`, a stat's identity and the workflows folder, which a ComfyUI without SSH needs (FTH-65.4.2).
 ROUTE_VERSION = 2
 # The version of the write routes in `pack_writes`, stated apart so a Fathom that only reads is not turned away (FTH-65.3).
 WRITES_VERSION = 1
@@ -131,13 +131,13 @@ class BadHeader(Exception):
 
 log = logging.getLogger("fathom_nodes")
 
-NO_TOKEN_FILE = "this Backend has no Fathom token file, so the pack serves nothing"
+NO_TOKEN_FILE = "this ComfyUI has no Fathom token file, so the pack serves nothing"
 TOKEN_FILE_SHARED = (
-    "this Backend's Fathom token file can be read or changed by users other than its owner, so the pack serves nothing "
+    "this ComfyUI's Fathom token file can be read or changed by users other than its owner, so the pack serves nothing "
     "until it is made readable by its owner alone (chmod 600)"
 )
 TOKEN_FILE_IN_COMFYUI = (
-    "this Backend's Fathom token file is in a folder ComfyUI can write, so the pack serves nothing until it is moved "
+    "this ComfyUI's Fathom token file is in a folder ComfyUI can write, so the pack serves nothing until it is moved "
     "outside ComfyUI's folders"
 )
 
@@ -220,7 +220,7 @@ def check_token(request, pack_dir):
     if not sent:
         raise Refused(401, "the request carries no token", "TOKEN")
     if not hmac.compare_digest(sent.encode("utf-8", "replace"), held):
-        raise Refused(401, "the request carries a token that is not this Backend's", "TOKEN")
+        raise Refused(401, "the request carries a token that is not this ComfyUI's", "TOKEN")
 
 
 def _read_bounded(path, follow=True):
@@ -367,7 +367,7 @@ def _comfyui_roots(pack_dir):
 
 
 def roots(pack_dir):
-    """The Backend's directories: the roots file's, absolute and normalised, where there is one, else ComfyUI's own.
+    """The ComfyUI's directories: the roots file's, absolute and normalised, where there is one, else ComfyUI's own.
     Either way none is one `_kept_out` names, so a roots file cannot reach ComfyUI's code or a pack either."""
     try:
         with open(os.path.join(pack_dir, ROOTS_FILE), encoding="utf-8") as handle:
@@ -445,7 +445,7 @@ def resolve(pack_dir, path, follow_last):
     """The path to open and its real path. Raises `Refused` for a path that breaks a rule in the module's docstring.
 
     The walk starts at the directory's real path, so the directory itself may be a link; below it, no segment may be a
-    link, except the last when `follow_last`, and then where it leads must be inside the Backend's directories.
+    link, except the last when `follow_last`, and then where it leads must be inside the ComfyUI's directories.
     """
     if not isinstance(path, str) or not path.startswith("/") or "\0" in path:
         raise Refused(422, "a path must be absolute")
@@ -473,12 +473,12 @@ def resolve(pack_dir, path, follow_last):
         real = os.path.realpath(here)
         if not any(_under(real, inside) is not None for inside in reals):
             # Its own code, so Fathom goes on over SFTP, which follows the link (FTH-65.1).
-            raise Refused(403, "it resolves outside the Backend's directories", "OUTSIDE")
+            raise Refused(403, "it resolves outside the ComfyUI's directories", "OUTSIDE")
         return here, real
     workflows = workflows_dir()
     if workflows is not None and _under(path, workflows) is not None:
         raise Refused(403, WORKFLOWS_KEPT_OUT)
-    raise Refused(403, "it is outside the Backend's directories")
+    raise Refused(403, "it is outside the ComfyUI's directories")
 
 
 def _asked(request):
