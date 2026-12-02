@@ -1,9 +1,9 @@
 """Provider keys, read from the ComfyUI host and never from a Graph.
 
-A key comes first from the pasted Fathom pack config (`pack_config`), opened with the key Fathom last gave
-`POST /fathom/v1/config-key`, where the config holds one (`CONFIG_NAMES`). Otherwise it comes from its environment
-variable, else from the key file: `FATHOM_KEYS_FILE` when set, else `~/.config/fathom/comfyui-keys.env`, holding
-`NAME=value` lines. A key is never written, printed or logged; a missing key's error names the variable only.
+A key comes first from the Pack config the last Fathom to run held with `POST /fathom/v2/config/hold` (`pack_config`),
+where that config holds one (`CONFIG_NAMES`). Otherwise it comes from its environment variable, else from the key file:
+`FATHOM_KEYS_FILE` when set, else `~/.config/fathom/comfyui-keys.env`, holding `NAME=value` lines. A key is never
+written, printed or logged; a missing key's error names the variable only.
 """
 
 import os
@@ -39,20 +39,16 @@ def _from_file(name):
 
 
 def _from_config(name):
-    """The key from the pasted config, or None and why not: a held key that does not open it. None and None with no key held, or none in it."""
-    held = pack_config.held_key()
+    """The key from the held Pack config, or None with none held or none in it."""
+    held = pack_config.held()
     if name not in CONFIG_NAMES or held is None:
-        return None, None
-    try:
-        return pack_config.open_config(held)["keys"].get(CONFIG_NAMES[name]), None
-    except pack_config.Refused as refused:
-        return None, refused.sentence
+        return None
+    return held["keys"].get(CONFIG_NAMES[name])
 
 
 def provider_key(name):
-    value, why = _from_config(name)
-    value = value or os.environ.get(name) or _from_file(name)
+    value = _from_config(name) or os.environ.get(name) or _from_file(name)
     if not value:
-        said = f" The Fathom pack config gave none: {why}." if why else ""
+        said = " No Fathom has held a Pack config holding it." if pack_config.held() is None else " The Pack config Fathom held gives none."
         raise MissingKey(f"{name} is not set on this ComfyUI host. Set it in ComfyUI's environment or in {keys_file()}.{said}")
     return value

@@ -1,7 +1,10 @@
 """Write routes on ComfyUI's server, through which Fathom changes this ComfyUI's model files (FTH-65.3).
 
-Every route is a POST behind the same token as the read routes in `disk_routes`, checked first, so a request without it
-touches nothing. Every path a route takes is held to the read routes' rules: absolute and plain, inside one of the
+Every route is a POST behind the same signature as the read routes in `disk_routes`, checked first by `pack_trust.guard`,
+so a request not signed by a Fathom the pack trusts touches nothing (FTH-218). `write` streams its body: its signing
+headers, key, timestamp and nonce are checked before a byte is read, and the signature over the body once the last byte
+is on disk and before the file is given its name; a refusal before then is answered only once the body, read to the end,
+is shown to carry the signature, so a request no trusted Fathom signed learns nothing of the path. Every path a route takes is held to the read routes' rules: absolute and plain, inside one of the
 ComfyUI's directories (its model directories and ComfyUI's workflows folder, FTH-65.4.2), no segment below the
 directory starting with a dot, and never through a symlinked folder; for a folder reached through a link Fathom sends its
 real path, which must lie inside them. No path may lie in the folder holding the pack (`custom_nodes`), whatever
@@ -19,7 +22,7 @@ disk and only while Fathom is still connected, so a write that fails, is cut sho
 on leaves nothing under the target's name; the temporary file is removed, and a ComfyUI that dies mid-write leaves only
 it, which no scan catalogues.
 
-Nothing a route is sent is logged, and no answer repeats a token.
+Nothing a route is sent is logged.
 """
 
 import errno
@@ -29,7 +32,8 @@ import stat
 
 from aiohttp import web
 
-from .disk_routes import PREFIX, Refused, _off_loop, _under, check_token, directories, resolve
+from . import pack_trust
+from .disk_routes import PREFIX, Refused, _off_loop, _under, directories, resolve
 
 # Bytes taken from the request at a time while a file is written.
 WRITE_CHUNK = 1024 * 1024
@@ -225,22 +229,25 @@ def _drop_temp(fd, temp):
 
 async def _write(request, pack_dir):
     """The request's body as a new file at `?path=`, streamed to disk a chunk at a time: `{"bytes": n}` once it has its name."""
+    signed = pack_trust.signed_of(request)
     path = request.query.get("path")
     if path is None:
         raise Refused(422, "the path is asked for as ?path=")
     folder, name = _entry(pack_dir, path)
     mode = _mode(request.query.get("mode"))
-    # Refused before a byte is read, so a refusal never waits for the file to arrive.
+    # Checked before a byte is written; a refusal is answered once the body shows it carries its signature (`pack_trust.guard`).
     folders, fd, temp, file_fd = await _off_loop(_begin_write, folder, name, mode)
     named = False
     try:
         total = 0
         try:
-            async for chunk in request.content.iter_chunked(WRITE_CHUNK):
+            async for chunk in signed.chunks(WRITE_CHUNK):
                 await _off_loop(_write_all, file_fd, chunk)
                 total += len(chunk)
         finally:
             await _off_loop(_finish_write, file_fd)
+        # Every byte is on disk, under its hidden name: the signature must cover them before the file has a name.
+        signed.verify()
         # The fsync of a large file on a slow disk may outlast Fathom's wait: a Fathom that gave up gets no file named.
         if not connected(request):
             raise Refused(499, "Fathom went before the file was whole on disk, so it was not given its name", "GONE")
@@ -478,31 +485,21 @@ def _failed(error, extra=None):
     return web.json_response(body, status=404 if missing else 500)
 
 
-def _guarded(pack_dir, handler):
-    """The token first, before anything else is read; then the route. A refusal or a failure is JSON naming no token and nothing sent."""
-
-    async def route(request):
-        try:
-            check_token(request, pack_dir)
-            return await handler(request, pack_dir)
-        except Refused as refused:
-            return refused.answer()
-        except Partly as partly:
-            first = {"first": partly.first}
-            if isinstance(partly.error, Refused):
-                return web.json_response({"error": partly.error.sentence, "code": partly.error.code, **first}, status=partly.error.status)
-            if isinstance(partly.error, OSError):
-                return _failed(partly.error, first)
-            return web.json_response({"error": "the pack could not answer", "code": "EIO", **first}, status=500)
-        except OSError as error:
-            return _failed(error)
-        except Exception:  # noqa: BLE001  Anything else answers alike, so no traceback goes back to the caller.
-            return web.json_response({"error": "the pack could not answer", "code": "EIO"}, status=500)
-
-    return route
+def _answer_failure(error):
+    """A failure that is not a refusal, as JSON naming nothing sent: a folder walk cut short says the first folder it made."""
+    if isinstance(error, Partly):
+        first = {"first": error.first}
+        if isinstance(error.error, Refused):
+            return web.json_response({"error": error.error.sentence, "code": error.error.code, **first}, status=error.error.status)
+        if isinstance(error.error, OSError):
+            return _failed(error.error, first)
+        return web.json_response({"error": "the pack could not answer", "code": "EIO", **first}, status=500)
+    if isinstance(error, OSError):
+        return _failed(error)
+    return web.json_response({"error": "the pack could not answer", "code": "EIO"}, status=500)
 
 
 def register(routes, pack_dir):
-    """Adds every write route to ComfyUI's route table, each POST only and each behind the token."""
+    """Adds every write route to ComfyUI's route table, each POST only and each behind the signature, `write`'s over the body it streams."""
     for name, handler in ROUTES.items():
-        routes.post(f"{PREFIX}/{name}")(_guarded(pack_dir, handler))
+        routes.post(f"{PREFIX}/{name}")(pack_trust.guard(pack_dir, handler, _answer_failure, streamed=name == "write"))

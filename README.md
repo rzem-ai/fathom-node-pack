@@ -1,8 +1,8 @@
 # Fathom node pack
 
-Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed and Fathom animatic. The pack also adds routes under `/fathom/v1/` that Fathom scans this ComfyUI's models through, writes its model files through, and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
+Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed and Fathom animatic. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
 
-This copy is pack d724d496dcc26a76, published with Fathom v0.299.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
+This copy is pack 81bc585a8a06d261, published with Fathom v0.308.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
 
 ## Install
 
@@ -22,18 +22,18 @@ pip install -r fathom-node-pack/requirements.txt
 
 Then restart ComfyUI. It loads custom nodes only at start.
 
-## The token
+## Pairing
 
-The pack's routes answer only a request carrying this ComfyUI's pack token. In Fathom, open the ComfyUI in Settings > Connections and choose Make token. Fathom shows it once. Save it, on its own line, as `~/.config/fathom-node-pack/token` for the user ComfyUI runs as, in a folder and a file readable by that user alone:
+The pack's routes answer only a request signed by a Fathom this pack trusts. To pair it with Fathom:
 
-```sh
-mkdir -p -m 700 ~/.config/fathom-node-pack
-chmod 600 ~/.config/fathom-node-pack/token
-```
+1. Install the pack as above and restart ComfyUI.
+2. In Fathom, add this ComfyUI in Settings > Connections and choose Pair within 10 minutes of ComfyUI starting.
 
-The file lies outside this folder, so installing, reinstalling or updating the pack keeps it. Where `XDG_CONFIG_HOME` is set, the file is `$XDG_CONFIG_HOME/fathom-node-pack/token`; to keep it elsewhere, start ComfyUI with `FATHOM_PACK_TOKEN_FILE` naming its path. The pack never reads it from a folder ComfyUI can write, such as ComfyUI's own folder, its models, input, output or temp folders or its user folder, which holds ComfyUI's settings. While the file is there but others may read or change it, the pack serves nothing and its log and its refusals say so. A `.fathom-token` an older pack kept in this folder is moved there when ComfyUI starts, unless the file already holds a token, which then wins, the log saying the folder's file was ignored.
+A pack that trusts no Fathom yet takes the first one to choose Pair in those 10 minutes, then closes its pairing window. To let a second Fathom use this ComfyUI, choose Copy key in that Fathom's Settings > Connections, then in a Fathom this pack already trusts open the ComfyUI, choose Add a Fathom and paste it there. Any Fathom the pack trusts can remove another with Remove.
 
-Making a new token in Fathom replaces the old one, so replace the file too. When more than one Fathom uses this ComfyUI, they share the one token: make it in one, keep it, and in each other Fathom choose Enter a token on the same ComfyUI and paste it there, rather than making another, which would replace the file the first one needs. The pack reads it on every request, so no restart is needed. Without it the routes serve nothing: Fathom scans and writes over SFTP and fetches each Download on its own machine.
+Where every Fathom the pack trusted is gone, or another Fathom paired first, delete `~/.config/fathom-node-pack/authorized_keys` on this machine, restart ComfyUI and choose Pair within 10 minutes.
+
+That file lists the Fathoms the pack trusts, and Fathom keeps it; nobody edits it by hand. It lies outside this folder, so installing, reinstalling or updating the pack keeps it. Where `XDG_CONFIG_HOME` is set it is `$XDG_CONFIG_HOME/fathom-node-pack/authorized_keys`; to keep it elsewhere, start ComfyUI with `FATHOM_PACK_KEYS_FILE` naming its path. While it lies in a folder ComfyUI can write, such as ComfyUI's own folder, its models, input, output or temp folders or its user folder, or others may change it or its folder, the pack serves nothing and its log and its refusals say so, with the fix: move it to `~/.config/fathom-node-pack/authorized_keys`, or run `chmod go-w` on it. The pack makes its own key beside it on its first start, readable by the user ComfyUI runs as alone. The pack needs the `cryptography` package in its requirements to serve anything signed.
 
 ## The directories
 
@@ -41,17 +41,17 @@ The routes reach only inside the model directories ComfyUI itself reports: its m
 
 ## Replacing a pushed copy
 
-An earlier Fathom pushed this pack to `custom_nodes/fathom_nodes` over SSH. ComfyUI-Manager cannot update that folder, and ComfyUI loads it beside this one. Delete `custom_nodes/fathom_nodes`, install this pack as above, move its `.fathom-token` to `~/.config/fathom-node-pack/token` or make a new token in Fathom, then restart ComfyUI.
+An earlier Fathom pushed this pack to `custom_nodes/fathom_nodes` over SSH. ComfyUI-Manager cannot update that folder, and ComfyUI loads it beside this one. Delete `custom_nodes/fathom_nodes`, install this pack as above, restart ComfyUI and pair it with Fathom.
 
 ## Update
 
-When Fathom says to update its node pack, choose Update for Fathom node pack in ComfyUI-Manager's Install Custom Nodes list, or run `git pull` in this folder, then restart ComfyUI. The token file lies outside this folder, so an update keeps it. `.fathom-roots.json` and a `.fathom-token` an older pack left are ignored by git, so they are never part of the pack ComfyUI-Manager downloads, and both a ComfyUI-Manager update and a git pull leave them in place.
+When Fathom says to update its node pack, choose Update for Fathom node pack in ComfyUI-Manager's Install Custom Nodes list, or run `git pull` in this folder, then restart ComfyUI. The authorised keys file lies outside this folder, so an update keeps the Fathoms the pack trusts. A `.fathom-roots.json` an earlier Fathom left is ignored by git, so it is never part of the pack ComfyUI-Manager downloads, and both a ComfyUI-Manager update and a git pull leave it in place.
 
 ## Keys and proxies
 
-Each ComfyUI's source keys, named proxies and NordVPN credentials come from a config Fathom seals for it. In Fathom, open the ComfyUI's Pack config tab and copy the config. Then open this ComfyUI in a browser, go to Settings, then Fathom, then Pack config, and choose Paste, or click in the field and paste with Cmd-V or Ctrl-V where the browser won't let ComfyUI read the clipboard. The line under the field names the ComfyUI the config is for and the start of its fingerprint, or says the text isn't a Fathom Pack config; Clear empties it after asking. Close the settings when it's done. ComfyUI saves it in its own settings file and the pack reads it from there, so no restart is needed. Every secret in it is encrypted under a key only Fathom holds, which Fathom sends with each call. Paste it again whenever Fathom says the ComfyUI's config is out of date.
+Each Fathom's source keys, named proxies and NordVPN credentials reach the pack in a Pack config that Fathom seals to this pack's own key and sends itself once paired, and again whenever they change. There is nothing to copy. The pack keeps one for each Fathom it trusts and never shows what it holds.
 
-Fathom fal and Fathom Replicate take their keys from that config first, once Fathom has sent its key. Where the config holds none, they read `FAL_KEY` and `REPLICATE_API_TOKEN` from ComfyUI's environment, then from `~/.config/fathom/comfyui-keys.env` for the user ComfyUI runs as, or the path in `FATHOM_KEYS_FILE`: `NAME=value` lines, mode 600. The nodes never write, print or log a key.
+Fathom fal and Fathom Replicate take their keys from the Pack config the last Fathom to run held. Where it holds none, they read `FAL_KEY` and `REPLICATE_API_TOKEN` from ComfyUI's environment, then from `~/.config/fathom/comfyui-keys.env` for the user ComfyUI runs as, or the path in `FATHOM_KEYS_FILE`: `NAME=value` lines, mode 600. The nodes never write, print or log a key.
 
 ## Licence
 

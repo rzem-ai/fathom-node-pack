@@ -2,7 +2,7 @@
 
 import os
 
-from . import disk_routes, pack_config, pack_fetch, pack_writes
+from . import disk_routes, pack_config, pack_fetch, pack_trust, pack_writes
 from .animatic import FathomAnimatic
 from .clip_embed import FathomClipImageEmbed, FathomClipTextEmbed
 from .fal import FathomFal
@@ -34,21 +34,18 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "FathomAnimatic": "Fathom animatic",
 }
 
-# The settings panel's Fathom section, where the pack config is pasted (FTH-146.4).
-WEB_DIRECTORY = "./web"
-
-__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
+# No frontend extension: the Pack config Fathom once had pasted into ComfyUI's settings is sent by Fathom itself (FTH-218).
+__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
 
 try:
     from server import PromptServer
 except ImportError:  # Outside ComfyUI, as in the tests, there is no server to add routes to.
     PromptServer = None
 
-# The read routes Fathom scans through (FTH-65.1), the write and fetch routes it changes model files through (FTH-65.3) and the config-key route (FTH-146.4), each behind the token in the pack's token file,
-# to which a `.fathom-token` an earlier pack read from its own folder is moved first (FTH-155).
+# The read routes Fathom scans through (FTH-65.1), the write and fetch routes it changes model files through (FTH-65.3), and Pair, the trust routes and the
+# Pack config routes (FTH-218), each behind a signature by a Fathom the pack trusts. Loading removes what the token scheme left and opens the pairing window.
 if PromptServer is not None and getattr(PromptServer, "instance", None) is not None:
-    disk_routes.move_folder_token(os.path.dirname(os.path.abspath(__file__)))
-    disk_routes.register(PromptServer.instance.routes, os.path.dirname(os.path.abspath(__file__)))
-    pack_writes.register(PromptServer.instance.routes, os.path.dirname(os.path.abspath(__file__)))
-    pack_fetch.register(PromptServer.instance.routes, os.path.dirname(os.path.abspath(__file__)))
-    pack_config.register(PromptServer.instance.routes, os.path.dirname(os.path.abspath(__file__)))
+    _PACK_DIR = os.path.dirname(os.path.abspath(__file__))
+    pack_trust.start(_PACK_DIR)
+    for _module in (disk_routes, pack_writes, pack_fetch, pack_trust, pack_config):
+        _module.register(PromptServer.instance.routes, _PACK_DIR)

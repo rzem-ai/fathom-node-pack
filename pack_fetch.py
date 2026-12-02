@@ -1,15 +1,15 @@
 """A fetch from CivitAI or Hugging Face straight to this ComfyUI's disk, so a Download's bytes never cross Fathom's machine (FTH-65.3).
 
-Two POST routes behind the same token as every other, checked first:
+Two POST routes behind the same signature as every other, checked first (`pack_trust.guard`, FTH-218):
 
-- `fetch` takes one URL, the target path, the expected size and published hash, and the route: `none`, `nordvpn` with an `exit` and a `port`, or the name of a proxy in the pasted Fathom pack config (`pack_config`). The config's key comes in the `X-Fathom-Config-Key` header, needed for any route but `none`; the source's key and the proxy's address and credentials come from the config, opened for this fetch alone. It answers lines of JSON as it goes: `{"bytes": n}` at least once a second, `{"arrived": n}` once the last byte is on disk, then `{"verified": true, "blake3", "sha256", "bytes", "commit"}` once the file matches its published hash, or `{"error", "code"}`.
+- `fetch` takes one URL, the target path, the expected size and published hash, and the route: `none`, `nordvpn` with an `exit` and a `port`, or the name of a proxy in the requesting Fathom's Pack config (`pack_config`). The source's key and the proxy's address and credentials come from that config, opened for this fetch alone. For any route but `none` the request carries `X-Fathom-Config-Fingerprint`, and the pack answers 409 CONFIG_OUT_OF_DATE where it holds no config from that Fathom or holds another; with `none` the header may be left off, and the fetch then goes with no source key. It answers lines of JSON as it goes: `{"bytes": n}` at least once a second, `{"arrived": n}` once the last byte is on disk, then `{"verified": true, "blake3", "sha256", "bytes", "commit"}` once the file matches its published hash, or `{"error", "code"}`.
 - `fetch-commit` gives the verified file its name, on Fathom's word, so a Download cancelled before then never leaves a file under the name.
 
 Where a fetch may go: https only, on the hosts Fathom's own fetch allows for the source (`HOSTS`, Fathom's `sourceHosts`), never to a name that resolves to an address that is not public (loopback, private, link-local, shared, reserved, or one that carries or translates to an IPv4 address, `NOT_PUBLIC`), and each redirect followed by hand under the same rules, at most `MAX_REDIRECTS`. Through a proxy, the proxy resolves the source's name, so only a NordVPN exit's own address and an address written in the URL are checked here; a proxy the config names is trusted at whatever address it names, a LAN one included, as Alex decided ("the pack trusts all proxy addresses"). An HTTP or HTTPS proxy is asked to CONNECT to the name, and a SOCKS5 proxy is given the name to resolve (remote DNS), so the pack never resolves the source's name itself. The key goes on the first request alone, and only when its host is the source's key host (`KEY_HOSTS`, Fathom's `sourceKeyHosts`); it never follows a redirect, even to the same host, as Fathom's own fetch never lets it. A proxy is only one the config names, HTTP, HTTPS or SOCKS5 through `aiohttp-socks`, or a NordVPN HTTPS proxy on port 89 or 90 with the config's NordVPN credentials. A 429 or 5xx is retried as Fathom's own fetch retries it (`ATTEMPTS`), the key going on a retry only where it went on the first try.
 
 What a fetch writes: one new file, its path held to the write routes' rules in `pack_writes`, under a hidden `.fathom-write-<hex>` name beside the target until it is committed, never replacing a name; never more than the expected size and a tenth, as Fathom's own staging allows; and only where that much is free. On any failure, on a cancel (Fathom closing the stream) or with no commit within `COMMIT_SECONDS`, the hidden file is removed. At most `FETCHES_MAX` fetches run at once.
 
-The config's key, the source's key and the proxy settings live only in the one request's handler: never logged, written, answered or kept in this module once the fetch ends.
+The opened config, the source's key and the proxy settings live only in the one request's handler: never logged, written, answered or kept in this module once the fetch ends.
 """
 
 import asyncio
@@ -38,8 +38,8 @@ try:
 except ImportError:  # A ComfyUI without the pack's requirements: the fetch routes say so.
     aiohttp_socks = python_socks = None
 
-from . import disk_routes, pack_config
-from .disk_routes import PREFIX, Refused, _off_loop, check_token
+from . import disk_routes, pack_config, pack_trust
+from .disk_routes import PREFIX, Refused, _off_loop
 from .pack_writes import NEW_FILE_MODE, _begin_write, _body, _drop_temp, _entry, _finish_write, _give_name, _write_all, connected
 
 # The hosts each source's fetch may reach, and the one host its key may go to: Fathom's `sourceHosts` and
@@ -203,7 +203,7 @@ def _route_of(body):
     """The route asked for, taken out of the body: `("none",)`, `("nordvpn", exit, port)` or `("proxy", name)`."""
     route, exit_host, port = body.pop("route", None), body.pop("exit", None), body.pop("port", None)
     if not isinstance(route, str) or not route:
-        raise Refused(422, "the route is none, nordvpn or the name of a proxy in this ComfyUI's pack config", "ROUTE")
+        raise Refused(422, "the route is none, nordvpn or the name of a proxy in the Pack config this Fathom sent", "ROUTE")
     if route == NONE:
         return (NONE,)
     if route == NORDVPN:
@@ -220,18 +220,18 @@ def _proxy_for(route, config):
     if route[0] == NORDVPN:
         nordvpn = config["nordvpn"]
         if nordvpn is None:
-            raise Refused(409, "this ComfyUI's pack config holds no NordVPN credentials, so the nordvpn route cannot be taken", "ROUTE")
+            raise Refused(409, "the Pack config this Fathom sent holds no NordVPN credentials, so the nordvpn route cannot be taken", "ROUTE")
         return {"name": "the NordVPN proxy", "public_only": True, "type": PROXY_SCHEME, "host": route[1], "port": route[2], "username": nordvpn["username"], "password": nordvpn["password"]}
     proxy = config["proxies"].get(route[1])
     if proxy is None:
-        raise Refused(422, f"the route{_shown(route[1])} is not a proxy in this ComfyUI's pack config, so nothing was fetched", "ROUTE")
+        raise Refused(422, f"the route{_shown(route[1])} is not a proxy in the Pack config this Fathom sent, so nothing was fetched", "ROUTE")
     return {"name": f"the proxy{_shown(route[1])}", "public_only": False, "type": proxy["type"], "host": proxy["host"], "port": proxy["port"], "username": proxy.get("username"), "password": proxy.get("password")}
 
 
 def _asked(body):
     """What one fetch was asked for. A body that still carries a key or a proxy, as a fetch before FETCH_VERSION 2 did, is refused."""
     if body.pop("key", None) is not None or body.pop("proxy", None) is not None:
-        raise Refused(422, "a fetch carries no key or proxy: they come from this ComfyUI's pack config, named by the route")
+        raise Refused(422, "a fetch carries no key or proxy: they come from the Pack config this Fathom sent, named by the route")
     route = _route_of(body)
     source = body.get("source")
     if source not in HOSTS:
@@ -246,19 +246,11 @@ def _asked(body):
 
 
 async def _opened(request, source, route):
-    """The source's key and the proxy for this fetch, from the config opened with the key the request carries. Needs the key for any route but none; with none and no key, neither."""
-    config_key = pack_config.key_from(request)
-    if config_key is None:
-        if route[0] != NONE:
-            raise Refused(422, f"the route needs this ComfyUI's config key in the {pack_config.KEY_HEADER} header, and the request carries none", "NO_CONFIG_KEY")
+    """The source's key and the proxy for this fetch, from the requesting Fathom's Pack config, opened for it alone. Any
+    route but none needs the config, its fingerprint sent; with none and no fingerprint sent, neither is had."""
+    if route[0] == NONE and pack_config.FINGERPRINT_HEADER not in request.headers:
         return None, None
-    try:
-        config = await _off_loop(pack_config.open_config, config_key)
-    except pack_config.Missing:
-        # The none route needs no config: with none pasted it goes as before, with no source key. A wrong key or an invalid config still refuses.
-        if route[0] == NONE:
-            return None, None
-        raise
+    config = await _off_loop(pack_config.for_request, request)
     return config["keys"].get(source), _proxy_for(route, config)
 
 
@@ -466,7 +458,7 @@ async def _fetch(request, pack_dir):
     """Fetches one URL to a new file at `path`, answering lines of JSON; the file takes its name only on `fetch-commit`."""
     if disk_routes.blake3 is None:
         raise Refused(503, "this ComfyUI has no blake3 package, so the pack cannot fetch", "NO_BLAKE3")
-    if aiohttp_socks is None or pack_config.AESGCM is None:
+    if aiohttp_socks is None or not pack_trust.available():
         raise Refused(503, "this ComfyUI lacks the pack's aiohttp-socks or cryptography package, so the pack cannot fetch", "NO_REQUIREMENTS")
     source, url, path, size, published, route = _asked(await _body(request))
     key, proxy = await _opened(request, source, route)
@@ -486,7 +478,7 @@ async def _fetch(request, pack_dir):
             raise Refused(507, f"not enough free space on the ComfyUI: {_cap(size)} bytes needed (the file and 10%), {free} free", "SPACE")
         folders, fd, temp, file_fd = await _off_loop(_begin_write, folder, name, NEW_FILE_MODE)
         file_open = True
-        response = web.StreamResponse(headers={"Content-Type": "application/x-ndjson"})
+        response = pack_trust.stream_response(headers={"Content-Type": "application/x-ndjson"})
         await response.prepare(request)
         progress = _Progress()
         hashers = (disk_routes.blake3.blake3(), hashlib.sha256())
@@ -571,25 +563,14 @@ async def _fetch_commit(request, pack_dir):
 ROUTES = {"fetch": _fetch, "fetch-commit": _fetch_commit}
 
 
-def _guarded(pack_dir, handler):
-    """The token first, before anything else is read; then the route. A refusal is JSON naming no token, key or proxy setting."""
-
-    async def route(request):
-        try:
-            check_token(request, pack_dir)
-            return await handler(request, pack_dir)
-        except Refused as refused:
-            return refused.answer()
-        except OSError as error:
-            code = disk_routes.errno.errorcode.get(error.errno, "EIO")
-            return web.json_response({"error": "it could not be written", "code": code}, status=500)
-        except Exception:  # noqa: BLE001  Anything else answers alike, so no traceback, and nothing sent, goes back.
-            return web.json_response({"error": "the pack could not answer", "code": "EIO"}, status=500)
-
-    return route
+def _failed(error):
+    """A failure that is not a refusal, as JSON naming no key, proxy setting or anything sent."""
+    if isinstance(error, OSError):
+        return web.json_response({"error": "it could not be written", "code": disk_routes.errno.errorcode.get(error.errno, "EIO")}, status=500)
+    return web.json_response({"error": "the pack could not answer", "code": "EIO"}, status=500)
 
 
 def register(routes, pack_dir):
-    """Adds the fetch routes to ComfyUI's route table, each POST only and each behind the token."""
+    """Adds the fetch routes to ComfyUI's route table, each POST only and each behind the signature."""
     for name, handler in ROUTES.items():
-        routes.post(f"{PREFIX}/{name}")(_guarded(pack_dir, handler))
+        routes.post(f"{PREFIX}/{name}")(pack_trust.guard(pack_dir, handler, _failed))
