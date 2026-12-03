@@ -1,11 +1,13 @@
-"""Fathom's ComfyUI node pack: the Fathom fal and Fathom Replicate nodes, the CLIP image and text embed nodes smart search runs, and the animatic node Storytime's MP4 export runs."""
+"""Fathom's ComfyUI node pack: the Fathom fal and Fathom Replicate nodes, the CLIP image and text embed nodes smart search runs, the animatic node Storytime's MP4 export runs,
+and Fathom Load Image, Fathom Load Album and Fathom Save, which load a person's Fathom images into a graph and send its results back (FTH-217)."""
 
 import os
 
-from . import disk_routes, pack_config, pack_fetch, pack_trust, pack_writes
+from . import disk_routes, fathom_access, pack_config, pack_fetch, pack_trust, pack_writes
 from .animatic import FathomAnimatic
 from .clip_embed import FathomClipImageEmbed, FathomClipTextEmbed
 from .fal import FathomFal
+from .fathom_images import FathomLoadAlbum, FathomLoadImage, FathomSave
 from .replicate import FathomReplicate
 
 
@@ -18,6 +20,9 @@ FathomReplicate.DESCRIPTION = f"Runs a Replicate model. (pack {PACK_VERSION})"
 FathomClipImageEmbed.DESCRIPTION = f"Saves a CLIP image embedding for smart search. (pack {PACK_VERSION})"
 FathomClipTextEmbed.DESCRIPTION = f"Saves a CLIP text embedding for smart search. (pack {PACK_VERSION})"
 FathomAnimatic.DESCRIPTION = f"Encodes a Story's animatic as an MP4. (pack {PACK_VERSION})"
+FathomLoadImage.DESCRIPTION = f"Loads one of your Fathom images by its id or link. (pack {PACK_VERSION})"
+FathomLoadAlbum.DESCRIPTION = f"Loads the images of one of your Fathom albums. (pack {PACK_VERSION})"
+FathomSave.DESCRIPTION = f"Sends each result back to Fathom beside its source image. (pack {PACK_VERSION})"
 
 NODE_CLASS_MAPPINGS = {
     "FathomFal": FathomFal,
@@ -25,6 +30,9 @@ NODE_CLASS_MAPPINGS = {
     "FathomClipImageEmbed": FathomClipImageEmbed,
     "FathomClipTextEmbed": FathomClipTextEmbed,
     "FathomAnimatic": FathomAnimatic,
+    "FathomLoadImage": FathomLoadImage,
+    "FathomLoadAlbum": FathomLoadAlbum,
+    "FathomSave": FathomSave,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "FathomFal": "Fathom fal",
@@ -32,10 +40,15 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "FathomClipImageEmbed": "Fathom CLIP image embed",
     "FathomClipTextEmbed": "Fathom CLIP text embed",
     "FathomAnimatic": "Fathom animatic",
+    "FathomLoadImage": "Fathom Load Image",
+    "FathomLoadAlbum": "Fathom Load Album",
+    "FathomSave": "Fathom Save",
 }
 
-# No frontend extension: the Pack config Fathom once had pasted into ComfyUI's settings is sent by Fathom itself (FTH-218).
-__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
+# The frontend extension shows, read-only, Settings > Fathom and how many results Fathom Save sent (FTH-217). Nothing is pasted
+# into ComfyUI's settings: Fathom sends its Pack config itself (FTH-218).
+WEB_DIRECTORY = "./web"
+__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 
 try:
     from server import PromptServer
@@ -43,9 +56,10 @@ except ImportError:  # Outside ComfyUI, as in the tests, there is no server to a
     PromptServer = None
 
 # The read routes Fathom scans through (FTH-65.1), the write and fetch routes it changes model files through (FTH-65.3), and Pair, the trust routes and the
-# Pack config routes (FTH-218), each behind a signature by a Fathom the pack trusts. Loading removes what the token scheme left and opens the pairing window.
+# Pack config routes (FTH-218), each behind a signature by a Fathom the pack trusts, and the unsigned Settings > Fathom readout (FTH-217).
+# Loading removes what the token scheme left and opens the pairing window.
 if PromptServer is not None and getattr(PromptServer, "instance", None) is not None:
     _PACK_DIR = os.path.dirname(os.path.abspath(__file__))
     pack_trust.start(_PACK_DIR)
-    for _module in (disk_routes, pack_writes, pack_fetch, pack_trust, pack_config):
+    for _module in (disk_routes, pack_writes, pack_fetch, pack_trust, pack_config, fathom_access):
         _module.register(PromptServer.instance.routes, _PACK_DIR)

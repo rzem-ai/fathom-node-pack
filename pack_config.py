@@ -2,7 +2,8 @@
 
 A Pack config names the proxies a fetch may go through (`proxies`, each `type` http, https or socks5 with `host`, `port`
 and optional `username` and `password`), NordVPN's service credentials (`nordvpn`) and the source keys (`keys`:
-`civitai`, `huggingface`, `fal`, `replicate`). Fathom sends it in a signed `PUT /fathom/v2/config` whose body is
+`civitai`, `huggingface`, `fal`, `replicate`), and, from a Fathom with a tailnet listener, where the Fathom nodes reach it
+(`fathom`: `url` and the pack `credential` they send, FTH-217; `fathom_access`). Fathom sends it in a signed `PUT /fathom/v2/config` whose body is
 `{"v": 1, "epk", "nonce", "ct", "fingerprint"}`: `epk` an ephemeral X25519 public key, `nonce` 12 bytes and `ct` the
 AES-256-GCM ciphertext with its 16-byte tag, each base64, under the key HKDF-SHA256 derives from the X25519 shared secret
 of the ephemeral key and the pack's key (salt the ephemeral key then the pack's public key, raw; info
@@ -55,6 +56,8 @@ BASE64 = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
 TOKEN = re.compile(r"^[\x21-\x7e]+$")
 HOSTNAME = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
 PROXY_TYPES = ("http", "https", "socks5")
+# The longest address of a Fathom a config may carry (FTH-217).
+URL_MAX = 2048
 KEY_NAMES = ("civitai", "huggingface", "fal", "replicate")
 
 OUT_OF_DATE = "the pack holds no Pack config from this Fathom that matches the one it sent the fingerprint of, so it needs sending again"
@@ -167,7 +170,14 @@ def _checked(plain):
     keys = plain.get("keys", {})
     if not isinstance(keys, dict) or not all(_credential(keys.get(name)) for name in KEY_NAMES):
         raise Invalid()
-    return {"proxies": proxies, "nordvpn": nordvpn, "keys": {name: keys[name] for name in KEY_NAMES if keys.get(name)}}
+    checked = {"proxies": proxies, "nordvpn": nordvpn, "keys": {name: keys[name] for name in KEY_NAMES if keys.get(name)}}
+    fathom = plain.get("fathom")
+    if fathom is not None:
+        url, credential = (fathom.get("url"), fathom.get("credential")) if isinstance(fathom, dict) else (None, None)
+        if not isinstance(url, str) or not 0 < len(url) <= URL_MAX or not TOKEN.fullmatch(url) or not isinstance(credential, str) or not TOKEN.fullmatch(credential):
+            raise Invalid()
+        checked["fathom"] = {"url": url, "credential": credential}
+    return checked
 
 
 def open_plaintext(body, fathom_key, private=None):
@@ -184,7 +194,7 @@ def open_plaintext(body, fathom_key, private=None):
 
 
 def opened(body, fathom_key):
-    """A sealed body opened for its one caller: `{"proxies", "nordvpn", "keys"}`. Raises `Invalid`."""
+    """A sealed body opened for its one caller: `{"proxies", "nordvpn", "keys"}`, and `fathom` where it carries one. Raises `Invalid`."""
     try:
         plain = json.loads(open_plaintext(body, fathom_key).decode("utf-8"))
     except (UnicodeDecodeError, ValueError):

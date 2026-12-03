@@ -1,8 +1,8 @@
 # Fathom node pack
 
-Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed and Fathom animatic. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
+Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, Fathom animatic, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
 
-This copy is pack 81bc585a8a06d261, published with Fathom v0.308.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
+This copy is pack 653e89ed4f648815, published with Fathom v0.313.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
 
 ## Install
 
@@ -52,6 +52,17 @@ When Fathom says to update its node pack, choose Update for Fathom node pack in 
 Each Fathom's source keys, named proxies and NordVPN credentials reach the pack in a Pack config that Fathom seals to this pack's own key and sends itself once paired, and again whenever they change. There is nothing to copy. The pack keeps one for each Fathom it trusts and never shows what it holds.
 
 Fathom fal and Fathom Replicate take their keys from the Pack config the last Fathom to run held. Where it holds none, they read `FAL_KEY` and `REPLICATE_API_TOKEN` from ComfyUI's environment, then from `~/.config/fathom/comfyui-keys.env` for the user ComfyUI runs as, or the path in `FATHOM_KEYS_FILE`: `NAME=value` lines, mode 600. The nodes never write, print or log a key.
+
+## Fathom's images in a graph
+
+Fathom Load Image, Fathom Load Album and Fathom Save let any graph work on your Fathom images: load an image or an album, process it in ComfyUI however you like, and send the results back to Fathom, which keeps each one beside its source with a Run marked Started in ComfyUI.
+
+1. Add Fathom Load Image and give it an image's id, or paste the link Copy link address gives in Fathom. Or add Fathom Load Album, choose one of your albums, and set `favourites_only` and `limit` (0 loads them all). It hands on each album image on its own, at its own size, so the nodes after it run once per image, and Fathom Save sends each result beside its own source.
+2. Connect its `image` or `images` output through whatever the graph does, into Fathom Save's `images`, and its `source` output straight into Fathom Save's `source`.
+3. On Fathom Save, set `name` (`{source}` stands for the source image's name), `link` (edit by default, or blend, reference or upscale) and `lands` (beside the source, which is every album the source is in, else Fathom's landing album for generated images, or one of your albums).
+4. Queue the prompt. Fathom Save sends each result to Fathom and says how many it sent.
+
+Each node's `fathom` widget names the Fathom it reaches, by the label it paired with; it starts on the only one, else the last one to run here. The nodes reach Fathom on its tailnet listener, at the address and with the pack credential its Pack config carries, so there is nothing to enter. They send that credential over plain http only to a tailnet host, an address in 100.64.0.0/10 or a name ending `.ts.net`, and over https otherwise. Where a node stops, it says why in one sentence: a Fathom with no tailnet listener cannot be reached from this ComfyUI, and a refused credential means pairing this ComfyUI again, or taking its new key in Fathom's Settings > Connections.
 
 ## Licence
 
