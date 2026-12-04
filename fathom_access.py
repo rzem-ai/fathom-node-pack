@@ -196,6 +196,13 @@ def why_unreachable(reason):
     return "the connection failed"
 
 
+def as_queued(prompt):
+    """The API prompt as it was queued: ComfyUI writes each node's IS_CHANGED answer into the prompt it hands a node, as
+    `is_changed`, and that is its cache's bookkeeping, not the graph. Fathom Load Album's answer is NaN, which is not JSON,
+    and a hash there would make one graph's bytes differ from run to run. ComfyUI's own dict is left as it is."""
+    return {key: {k: v for k, v in node.items() if k != "is_changed"} if isinstance(node, dict) else node for key, node in prompt.items()}
+
+
 class Client:
     """Calls one Fathom's `/pack/v1/` routes. Each call raises FathomError with one sentence; the credential is sent as a
     header alone and is never in a sentence."""
@@ -251,7 +258,10 @@ class Client:
         return self.call("GET", f"/images/{urllib.parse.quote(image_id, safe='')}/original", f"send the image {image_id}")
 
     def send_prompt(self, prompt_id, prompt):
-        body = json.dumps({"prompt": prompt}).encode("utf-8")
+        try:
+            body = json.dumps({"prompt": as_queued(prompt)}, allow_nan=False).encode("utf-8")
+        except ValueError:
+            raise FathomError(f"Fathom Save could not send the prompt ComfyUI queued to {self.fathom.name}: it holds a number JSON cannot carry (NaN or infinity).") from None
         return self.call("PUT", f"/prompts/{urllib.parse.quote(prompt_id, safe='')}", "take the prompt this ComfyUI queued", body=body, content_type="application/json")
 
     def send_result(self, prompt_id, source_id, png):
