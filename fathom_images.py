@@ -1,14 +1,15 @@
 """The Fathom Load Image, Fathom Load Album and Fathom Save nodes (FTH-217): a graph loads a person's Fathom images or an
-album, processes them in ComfyUI, and sends the results back to Fathom, which keeps each as an Image with a Run started
-in ComfyUI, a LineageEdge to its source, and lands it beside its source or in the album named.
+album, processes them in ComfyUI, and sends the results back to Fathom, which keeps each as an Image in its source's stack
+(or a new stack made with its source), with a Run started in ComfyUI, an edit LineageEdge to its source, and beside it in
+its albums.
 
 FATHOM_REF carries, beside the IMAGE batch, which Fathom the images came from and each source image's id and name, in
 the batch's order: `{"fathom": <base64 key>, "label": <the widget's name for it>, "sources": [{"id", "name"}]}`.
 Fathom Load Image outputs one batch and one FATHOM_REF. Fathom Load Album outputs lists (`OUTPUT_IS_LIST`), one IMAGE at
 its own size and one FATHOM_REF of its one source for each album image, so ComfyUI runs what follows once per image.
-Fathom Save takes its inputs as lists (`INPUT_IS_LIST`) and pairs them item by item: within a pair, results and sources
-of equal count go together in order, and one source takes every result. It sends the API prompt ComfyUI queued and its
-prompt id once, before the first result, then each result as a PNG.
+Fathom Save takes only `images` and `source`, as lists (`INPUT_IS_LIST`), and pairs them item by item: within a pair,
+results and sources of equal count go together in order, and one source takes every result. It sends the API prompt ComfyUI
+queued and its prompt id once, before the first result, then each result as a PNG to the Fathom `source` came from.
 """
 
 import math
@@ -19,8 +20,6 @@ from . import fathom_access, images, progress
 from .fathom_access import FathomError, PromptUnknown
 
 REF = "FATHOM_REF"
-BESIDE = "beside the source"
-SOURCE_FIELD = "{source}"
 LIMIT_MAX = 10000
 
 
@@ -47,21 +46,6 @@ def _album_widget():
     if options:
         return (options, {"tooltip": "One of your albums in the default Fathom."})
     return ("STRING", {"default": "", "tooltip": "An album's id: Fathom could not be asked for your albums when ComfyUI loaded this node."})
-
-
-def _lands_widget():
-    options = fathom_access.album_options()
-    if options:
-        return ([BESIDE, *options], {"default": BESIDE, "tooltip": "Beside the source puts each result in every album its source is in, else Fathom's landing album for generated images."})
-    return ("STRING", {"default": "beside", "tooltip": "beside, or an album's id."})
-
-
-def lands_of(text):
-    """`beside`, or the id of the album the lands widget names."""
-    value = (text or "").strip()
-    if value in ("", "beside", BESIDE):
-        return "beside"
-    return fathom_access.album_id_of(value)
 
 
 def paired(count, sources):
@@ -175,8 +159,8 @@ class FathomLoadAlbum:
 
 
 class FathomSave:
-    """Takes every input as a list, so the items Fathom Load Album makes reach one run of the node, which sends the prompt
-    once and counts every result."""
+    """Takes `images` and `source` alone, as lists, so the items Fathom Load Album makes reach one run of the node, which
+    sends the prompt once and saves every result to its source's stack (or a new stack made with its source) in Fathom."""
 
     CATEGORY = "Fathom"
     RETURN_TYPES = ()
@@ -190,29 +174,19 @@ class FathomSave:
             "required": {
                 "images": ("IMAGE",),
                 "source": (REF,),
-                "fathom": fathom_access.widget(),
-                "name": ("STRING", {"default": SOURCE_FIELD, "tooltip": "Each result's name in Fathom; {source} is its source image's name."}),
-                "link": (list(fathom_access.ROLES), {"default": "edit", "tooltip": "How each result is linked to its source in Fathom's lineage."}),
-                "lands": _lands_widget(),
             },
             "hidden": {"prompt": "PROMPT"},
         }
 
-    @classmethod
-    def VALIDATE_INPUTS(cls, lands):
-        """As Fathom Load Album's: `beside`, beside the source, an album's id or a choice since renamed all pass."""
-        return _valid(lands_of, lands)
-
-    def save(self, images, source, fathom, name=(SOURCE_FIELD,), link=("edit",), lands=(BESIDE,), prompt=(None,)):
-        fathom, name, link, lands, prompt = (_first(value) for value in (fathom, name, link, lands, prompt))
-        target = fathom_access.chosen(fathom)
-        pairs = items(list(images), list(source))
-        for ref in source:
-            if ref.get("fathom") != target.key:
-                raise FathomError(f"The images came from {ref.get('label') or 'another Fathom'}, and Fathom Save is set to send them to {target.name}: choose the same Fathom on both.")
-        if link not in fathom_access.ROLES:
-            raise FathomError(f"Fathom Save's link is one of {', '.join(fathom_access.ROLES)}.")
-        landing = lands_of(lands)
+    def save(self, images, source, prompt=(None,), **_):
+        prompt = _first(prompt)
+        refs = list(source)
+        pairs = items(list(images), refs)
+        keys = {ref.get("fathom") for ref in refs}
+        if len(keys) != 1:
+            labels = sorted({ref.get("label") or "another Fathom" for ref in refs})
+            raise FathomError(f"Fathom Save's sources came from more than one Fathom ({', '.join(labels)}): load them from one Fathom.")
+        target = fathom_access.chosen_by_key(refs[0].get("fathom"), refs[0].get("label"))
         prompt_id = current_prompt_id()
         if not prompt_id or not isinstance(prompt, dict):
             raise FathomError("Fathom Save could not read the prompt ComfyUI queued, so it sent nothing.")
@@ -225,13 +199,12 @@ class FathomSave:
         sent = 0
         for image, origin in results:
             png = _png(image)
-            named = (name or "").replace(SOURCE_FIELD, origin.get("name") or "")
             try:
-                client.send_result(prompt_id, origin["id"], link, named, landing, png)
+                client.send_result(prompt_id, origin["id"], png)
             except PromptUnknown:
                 # Fathom lost the prompt, or never kept it: send it again and try once more.
                 client.send_prompt(prompt_id, prompt)
-                client.send_result(prompt_id, origin["id"], link, named, landing, png)
+                client.send_result(prompt_id, origin["id"], png)
             sent += 1
             bar.at(sent)
         said = f"Sent {sent} result{'' if sent == 1 else 's'} to {target.name}."

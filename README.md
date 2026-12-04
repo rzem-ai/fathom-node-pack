@@ -2,7 +2,7 @@
 
 Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, Fathom animatic, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
 
-This copy is pack bf1b18ffc0977a84, published with Fathom v0.322.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
+This copy is pack 31ca89edf73f6e34, published with Fathom v0.324.1. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
 
 ## Install
 
@@ -59,8 +59,7 @@ Fathom Load Image, Fathom Load Album and Fathom Save let any graph work on your 
 
 1. Add Fathom Load Image and give it an image's id, or paste the link Copy link address gives in Fathom. Or add Fathom Load Album, choose one of your albums, and set `favourites_only` and `limit` (0 loads them all). It hands on each album image on its own, at its own size, so the nodes after it run once per image, and Fathom Save sends each result beside its own source.
 2. Connect its `image` or `images` output through whatever the graph does, into Fathom Save's `images`, and its `source` output straight into Fathom Save's `source`.
-3. On Fathom Save, set `name` (`{source}` stands for the source image's name), `link` (edit by default, or blend, reference or upscale) and `lands` (beside the source, which is every album the source is in, else Fathom's landing album for generated images, or one of your albums).
-4. Queue the prompt. Fathom Save sends each result to Fathom and says how many it sent.
+3. Queue the prompt. Fathom Save sends each result back to the Fathom `source` came from, saving it into its source's stack (or making a new stack with its source), and says how many it sent.
 
 Each node's `fathom` widget names the Fathom it reaches, by the label it paired with; it starts on the only one, else the last one to run here. The nodes reach Fathom on its tailnet listener, at the address and with the pack credential its Pack config carries, so there is nothing to enter. They send that credential over plain http only to a tailnet host, an address in 100.64.0.0/10 or a name ending `.ts.net`, and over https otherwise. Where a node stops, it says why in one sentence: a Fathom with no tailnet listener cannot be reached from this ComfyUI, and a refused credential means pairing this ComfyUI again, or taking its new key in Fathom's Settings > Connections.
 

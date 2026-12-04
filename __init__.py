@@ -22,7 +22,7 @@ FathomClipTextEmbed.DESCRIPTION = f"Saves a CLIP text embedding for smart search
 FathomAnimatic.DESCRIPTION = f"Encodes a Story's animatic as an MP4. (pack {PACK_VERSION})"
 FathomLoadImage.DESCRIPTION = f"Loads one of your Fathom images by its id or link. (pack {PACK_VERSION})"
 FathomLoadAlbum.DESCRIPTION = f"Loads the images of one of your Fathom albums. (pack {PACK_VERSION})"
-FathomSave.DESCRIPTION = f"Sends each result back to Fathom beside its source image. (pack {PACK_VERSION})"
+FathomSave.DESCRIPTION = f"Saves each result back to its source image's stack in Fathom. (pack {PACK_VERSION})"
 
 NODE_CLASS_MAPPINGS = {
     "FathomFal": FathomFal,

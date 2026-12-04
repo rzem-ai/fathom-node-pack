@@ -36,7 +36,6 @@ QUICK_SECONDS = 3
 # How long an album list or a readout is kept before Fathom is asked again.
 KEPT_SECONDS = 30
 READOUT_PATH = "/fathom/nodes/access"
-ROLES = ("edit", "blend", "reference", "upscale")
 ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 LINK = re.compile(r"/images/assets/([^/?#\s]+)")
 MESSAGE_MAX = 300
@@ -119,6 +118,18 @@ def chosen(name):
         if fathom.name == name:
             return fathom
     raise FathomError(f"This ComfyUI holds no Pack config from a Fathom named {name}: choose one of {', '.join(f.name for f in fathoms)}.")
+
+
+def chosen_by_key(key, label=None):
+    """The held Fathom a FATHOM_REF's key names. Raises FathomError."""
+    fathoms = held_fathoms()
+    if not fathoms:
+        raise FathomError("This ComfyUI holds no Fathom's Pack config, so the Fathom nodes have no Fathom to reach: pair it with Fathom in Fathom's Settings > Connections.")
+    for fathom in fathoms:
+        if fathom.key == key:
+            return fathom
+    said = label or "that Fathom"
+    raise FathomError(f"This ComfyUI holds no Pack config from {said}: choose one of {', '.join(f.name for f in fathoms)} on the Load node.")
 
 
 # ---------- calling ----------
@@ -243,8 +254,8 @@ class Client:
         body = json.dumps({"prompt": prompt}).encode("utf-8")
         return self.call("PUT", f"/prompts/{urllib.parse.quote(prompt_id, safe='')}", "take the prompt this ComfyUI queued", body=body, content_type="application/json")
 
-    def send_result(self, prompt_id, source_id, role, name, lands, png):
-        query = {"prompt_id": prompt_id, "source": source_id, "role": role, "name": name, "lands": lands}
+    def send_result(self, prompt_id, source_id, png):
+        query = {"prompt_id": prompt_id, "source": source_id}
         data = self.call("POST", "/results", "take a result", query=query, body=png, content_type="image/png")
         try:
             return json.loads(data)
