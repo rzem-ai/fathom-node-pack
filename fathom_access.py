@@ -1,11 +1,12 @@
 """How the Fathom Load Image, Fathom Load Album and Fathom Save nodes reach a Fathom (FTH-217).
 
 Each node has a `fathom` widget naming one of the Fathoms whose sealed Pack config the pack holds, by its label: the
-Fathoms the authorised keys file trusts that have a config in `configs/`, in the file's order. It defaults to the only
-one, else the one that last held its config (`pack_config.held`), else the first. At run the node opens that Fathom's
-config and calls the `/pack/v1/` routes at its `fathom.url` with `Authorization: Bearer <fathom.credential>`, as
-`app/server/API.md` "The node pack's routes (FTH-217)" documents them: over https, or plain http to a tailnet host alone,
-following no redirect to another host (`transport.fathom_request`).
+Fathoms the authorised keys file trusts that have a config in `configs/`, in the file's order. It defaults to the one
+that last held its config (`pack_config.held`), else the first, of those whose config gives an address, or of them all
+where none does (FTH-239). At run the node opens that Fathom's config and calls the `/pack/v1/` routes at its
+`fathom.url` with `Authorization: Bearer <fathom.credential>`, as `app/server/API.md` "The node pack's routes (FTH-217)"
+documents them: over https, or plain http to a tailnet host alone, following no redirect to another host
+(`transport.fathom_request`).
 
 Every failure is a `FathomError` holding one plain sentence for the person, naming the Fathom by its label. No sentence,
 log line or answer holds the credential, and none is built from the config's address. `GET /fathom/nodes/access` answers
@@ -88,16 +89,17 @@ def names():
 
 
 def default_fathom(fathoms=None):
-    """The only Fathom held, else the one that last held its config, else the first; None with none."""
+    """Chosen among the held Fathoms whose Pack config carries an address, or among them all where none does (FTH-239):
+    the one that last held its config, else the first; None with none."""
     fathoms = held_fathoms() if fathoms is None else fathoms
     if not fathoms:
         return None
-    if len(fathoms) > 1:
-        last = pack_config._HELD["fathom"]
-        for fathom in fathoms:
-            if fathom.raw == last:
-                return fathom
-    return fathoms[0]
+    pool = [fathom for fathom in fathoms if reachable(fathom)] or fathoms
+    last = pack_config._HELD["fathom"]
+    for fathom in pool:
+        if fathom.raw == last:
+            return fathom
+    return pool[0]
 
 
 def widget():
@@ -122,8 +124,8 @@ def chosen(name):
 # ---------- calling ----------
 
 
-def _address(fathom):
-    """`(url, credential)` from the Fathom's opened Pack config. Raises FathomError."""
+def _opened(fathom):
+    """The Fathom's opened Pack config. Raises FathomError."""
     body = pack_config.stored(fathom.raw)
     if body is None:
         raise FathomError(f"This ComfyUI no longer holds {fathom.name}'s Pack config: run Test connection on it in Fathom to send it again.")
@@ -133,9 +135,25 @@ def _address(fathom):
         raise FathomError(f"{fathom.name}'s Pack config does not open with this pack's key: run Test connection on this ComfyUI in Fathom to send it again.") from None
     except pack_trust.TrustRefused as refused:
         raise FathomError(f"The pack cannot open {fathom.name}'s Pack config: {refused.sentence}.") from None
-    reach = config.get("fathom")
+    return config
+
+
+def reachable(fathom):
+    """Whether the Fathom's Pack config opens with this pack's key and gives an address to call it at."""
+    try:
+        return _opened(fathom).get("fathom") is not None
+    except FathomError:
+        return False
+
+
+def _address(fathom):
+    """`(url, credential)` from the Fathom's opened Pack config. Raises FathomError, naming by label alone the other held
+    Fathoms that can be reached where this one gives no address."""
+    reach = _opened(fathom).get("fathom")
     if reach is None:
-        raise FathomError(f"{fathom.name} cannot be reached from this ComfyUI: its Pack config gives no address, as Fathom has no tailnet listener for the pack to call.")
+        others = [held.name for held in held_fathoms() if held.raw != fathom.raw and reachable(held)]
+        instead = f" Choose {', '.join(others)} instead." if others else ""
+        raise FathomError(f"{fathom.name} cannot be reached from this ComfyUI: its Pack config gives no address, as Fathom has no tailnet listener for the pack to call.{instead}")
     return reach["url"].rstrip("/"), reach["credential"]
 
 
