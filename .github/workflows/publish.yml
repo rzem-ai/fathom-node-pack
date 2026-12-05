@@ -1,11 +1,6 @@
 name: Publish to the Comfy Registry
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - pyproject.toml
   workflow_dispatch:
 
 jobs:
