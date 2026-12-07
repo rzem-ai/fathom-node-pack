@@ -1,4 +1,8 @@
-"""Between ComfyUI's IMAGE (a float tensor of shape [batch, height, width, channels] in 0..1) and image files."""
+"""Between ComfyUI's IMAGE (a float tensor of shape [batch, height, width, channels] in 0..1) and image files.
+
+Shared by the nodes that turn images into IMAGE or back: the Fathom fal and Fathom Replicate nodes, and the Fathom
+Load Image, Fathom Load Album and Fathom Save nodes.
+"""
 
 import io
 
