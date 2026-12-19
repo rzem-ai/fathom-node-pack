@@ -43,7 +43,7 @@ from .disk_routes import PREFIX, Refused, _off_loop
 from .pack_writes import NEW_FILE_MODE, _begin_write, _body, _drop_temp, _entry, _finish_write, _give_name, _write_all, connected
 
 # The hosts each source's fetch may reach, and the one host its key may go to: Fathom's `sourceHosts` and
-# `sourceKeyHosts` in `app/server/src/sources/http.ts`, which `app/server/test/pack-fetch.spec.ts` holds these to.
+# `sourceKeyHosts` in `app/server/src/connections/http.ts`, which `app/server/test/pack-fetch.spec.ts` holds these to.
 HOSTS = {
     "civitai": (
         re.compile(r"^(?:[a-z0-9-]+\.)*civitai\.(?:com|red)$"),
