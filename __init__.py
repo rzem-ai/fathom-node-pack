@@ -1,10 +1,9 @@
-"""Fathom's ComfyUI node pack: the Fathom fal and Fathom Replicate nodes, the CLIP image and text embed nodes smart search runs, the animatic node Storytime's MP4 export runs,
+"""Fathom's ComfyUI node pack: the Fathom fal and Fathom Replicate nodes, the CLIP image and text embed nodes smart search runs,
 and Fathom Load Image, Fathom Load Album and Fathom Save, which load a person's Fathom images into a graph and send its results back (FTH-217)."""
 
 import os
 
 from . import disk_routes, fathom_access, pack_config, pack_fetch, pack_trust, pack_writes
-from .animatic import FathomAnimatic
 from .clip_embed import FathomClipImageEmbed, FathomClipTextEmbed
 from .fal import FathomFal
 from .fathom_images import FathomLoadAlbum, FathomLoadImage, FathomSave
@@ -19,7 +18,6 @@ FathomFal.DESCRIPTION = f"Runs a fal endpoint. (pack {PACK_VERSION})"
 FathomReplicate.DESCRIPTION = f"Runs a Replicate model. (pack {PACK_VERSION})"
 FathomClipImageEmbed.DESCRIPTION = f"Saves a CLIP image embedding for smart search. (pack {PACK_VERSION})"
 FathomClipTextEmbed.DESCRIPTION = f"Saves a CLIP text embedding for smart search. (pack {PACK_VERSION})"
-FathomAnimatic.DESCRIPTION = f"Encodes a Story's animatic as an MP4. (pack {PACK_VERSION})"
 FathomLoadImage.DESCRIPTION = f"Loads one of your Fathom images by its id or link. (pack {PACK_VERSION})"
 FathomLoadAlbum.DESCRIPTION = f"Loads the images of one of your Fathom albums. (pack {PACK_VERSION})"
 FathomSave.DESCRIPTION = f"Saves each result back to its source image's stack in Fathom. (pack {PACK_VERSION})"
@@ -29,7 +27,6 @@ NODE_CLASS_MAPPINGS = {
     "FathomReplicate": FathomReplicate,
     "FathomClipImageEmbed": FathomClipImageEmbed,
     "FathomClipTextEmbed": FathomClipTextEmbed,
-    "FathomAnimatic": FathomAnimatic,
     "FathomLoadImage": FathomLoadImage,
     "FathomLoadAlbum": FathomLoadAlbum,
     "FathomSave": FathomSave,
@@ -39,7 +36,6 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "FathomReplicate": "Fathom Replicate",
     "FathomClipImageEmbed": "Fathom CLIP image embed",
     "FathomClipTextEmbed": "Fathom CLIP text embed",
-    "FathomAnimatic": "Fathom animatic",
     "FathomLoadImage": "Fathom Load Image",
     "FathomLoadAlbum": "Fathom Load Album",
     "FathomSave": "Fathom Save",
