@@ -45,6 +45,8 @@ except ImportError:  # A ComfyUI older than its blake3 requirement: the version 
 ROUTE_VERSION = 2
 # The version of the write routes in `pack_writes`, stated apart so a Fathom that only reads is not turned away (FTH-65.3).
 WRITES_VERSION = 1
+# The version of `replace` in `pack_writes`, stated apart since a Fathom turns away a ComfyUI whose writes version it does not know (FTH-332).
+REPLACE_VERSION = 1
 # The version of the fetch routes in `pack_fetch`, or none where they cannot run: without blake3, aiohttp-socks or
 # cryptography, or on a Python before 3.11, whose asyncio cannot speak TLS inside an HTTPS proxy's own TLS (FTH-65.3).
 # 2 takes the route by name and the proxies and keys from the Pack config (FTH-146.4, FTH-218).
@@ -355,9 +357,9 @@ def _not_the_packs(pack_dir, real):
         raise Refused(403, "it is in the node pack's own folder, which is never served")
 
 
-def _open_file(real):
-    """Opens a regular file for reading: never a link in the last part, never waiting on a fifo."""
-    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+def _open_file(real, folder_fd=None):
+    """Opens a regular file for reading, by its path or by its name in the folder `folder_fd` is a handle on: never a link in the last part, never waiting on a fifo."""
+    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=folder_fd)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise Refused(422, "it is not a file")
@@ -389,7 +391,7 @@ async def _version_unsigned(request, pack_dir):
 async def _version(request, pack_dir):
     return web.json_response({
         **_introduced(),
-        "routes": ROUTE_VERSION, "writes": WRITES_VERSION, "fetch": FETCH_VERSION, "roots": roots(pack_dir), "workflows": workflows_dir(),
+        "routes": ROUTE_VERSION, "writes": WRITES_VERSION, "replace": REPLACE_VERSION, "fetch": FETCH_VERSION, "roots": roots(pack_dir), "workflows": workflows_dir(),
         "workflows_served": served_workflows(pack_dir) is not None,
         "blake3": blake3 is not None, "pack": pack_version(pack_dir) or None, "pushed_copy": _pushed_at_load.get(pack_dir, False),
     })

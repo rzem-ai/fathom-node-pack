@@ -1,8 +1,8 @@
 # Fathom node pack
 
-Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
+Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, puts new bytes in place of a workflow saved here through (`replace`), and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
 
-This copy is pack dbf7d8fc3cca0440, published with Fathom v0.431.5. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
+This copy is pack a0c005798c655570, published with Fathom v0.528.1. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
 
 ## Install
 
@@ -37,7 +37,7 @@ That file lists the Fathoms the pack trusts, and Fathom keeps it; nobody edits i
 
 ## The directories
 
-The routes reach only inside the model directories ComfyUI itself reports: its models directory, and every directory one of ComfyUI's own model folder types, such as `checkpoints` or `loras`, lists outside it, from `extra_model_paths.yaml` too. A folder type another custom node adds is never one, and no directory that is `/`, holds ComfyUI's folder, or reaches `custom_nodes`, this folder or ComfyUI's user, input, output or temp directory is either. A `.fathom-roots.json` an earlier Fathom wrote here still wins.
+The routes reach only inside the model directories ComfyUI itself reports: its models directory, and every directory one of ComfyUI's own model folder types, such as `checkpoints` or `loras`, lists outside it, from `extra_model_paths.yaml` too. A folder type another custom node adds is never one, and no directory that is `/`, holds ComfyUI's folder, or reaches `custom_nodes`, this folder or ComfyUI's user, input, output or temp directory is either. Beside them they reach the workflows folder of ComfyUI's default user, and nothing else in the user directory. `replace` reaches that folder alone: it takes only a `.json` there, never through a link, replaces it only while it still holds the bytes Fathom read, and keeps its mode, its modification time and, where the system allows it, its owner and group. A `.fathom-roots.json` an earlier Fathom wrote here still wins.
 
 ## Replacing a pushed copy
 

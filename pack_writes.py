@@ -1,4 +1,4 @@
-"""Write routes on ComfyUI's server, through which Fathom changes this ComfyUI's model files (FTH-65.3).
+"""Write routes on ComfyUI's server, through which Fathom changes this ComfyUI's model files and saved workflows (FTH-65.3).
 
 Every route is a POST behind the same signature as the read routes in `disk_routes`, checked first by `pack_trust.guard`,
 so a request not signed by a Fathom the pack trusts touches nothing (FTH-218). `write` streams its body: its signing
@@ -9,7 +9,7 @@ ComfyUI's directories (its model directories and ComfyUI's workflows folder, FTH
 directory starting with a dot, and never through a symlinked folder; for a folder reached through a link Fathom sends its
 real path, which must lie inside them. No path may lie in the folder holding the pack (`custom_nodes`), whatever
 directory holds it. The entry a route changes is never the directory itself, and a name already taken is refused with
-`EXISTS`, as Fathom's SFTP writer refuses it. A file or folder to delete in a folder that has gone is already gone, as
+`EXISTS`, as Fathom's SFTP writer refuses it, by every route but `replace`. A file or folder to delete in a folder that has gone is already gone, as
 over SFTP.
 
 Each change is made through a handle on the folder holding the entry, opened with `O_NOFOLLOW`, so that folder swapped
@@ -22,30 +22,51 @@ disk and only while Fathom is still connected, so a write that fails, is cut sho
 on leaves nothing under the target's name; the temporary file is removed, and a ComfyUI that dies mid-write leaves only
 it, which no scan catalogues.
 
+`replace` alone puts bytes in place of a file, and only of a workflow saved in ComfyUI: a name ending in `.json`, in any case, in the workflows folder or a folder below it, so never a model file (FTH-332). It takes the workflow's path, the SHA-256 of the bytes Fathom read, and the new bytes as its body, held to `pack_trust.BODY_MAX` as every signed body but `write`'s is. The new bytes are written under a hidden name beside the workflow first. Then, on ComfyUI's event loop and with nothing awaited in between, the workflow is read again, the new file takes its owner and group, its mode and its modification time, to the nanosecond, and is renamed over it. ComfyUI saves, moves and deletes a workflow on that loop with nothing awaited either (`app/user_manager.py`), so nothing it does to one can fall between the look and the rename. This pack's own moves and deletes work on threads, so each of them that is in the workflows folder, or moves a folder holding it, and the look with the rename, holds one lock, `_CHANGING`, which is never waited for on the loop. A move or a delete of anything else, which may be a large model on a slow disk, holds nothing up. The owner and group are kept, both, else the group alone, else neither, as far as the system lets ComfyUI's user give them, so a workflow a person could open stays one they can. The time is kept because ComfyUI's frontend drops an unsaved edit older than the file. A workflow that no longer holds the bytes Fathom read, or is no longer there, is refused with `CHANGED` and left as it is. The folder holding it is opened from the workflows folder down, never through a link, and again on the loop, where it must still be the same folder.
+
+A ComfyUI that dies in a write leaves its hidden file. Those in the workflows folder are removed as the pack is loaded again, the pack's own alone and never through a link.
+
 Nothing a route is sent is logged.
 """
 
+import asyncio
+import contextlib
 import errno
+import functools
+import hashlib
 import os
+import re
 import secrets
 import stat
+import threading
 
 from aiohttp import web
 
 from . import pack_trust
-from .disk_routes import PREFIX, Refused, _off_loop, _under, directories, resolve
+from .disk_routes import PREFIX, Refused, _dotted, _feed, _off_loop, _open_file, _under, directories, log, resolve, served_workflows
 
 # Bytes taken from the request at a time while a file is written.
 WRITE_CHUNK = 1024 * 1024
 # The hidden name a file is written under until it is whole: a dot name, so no scan catalogues it.
 TEMP_PREFIX = ".fathom-write-"
+TEMP_NAME = re.compile(re.escape(TEMP_PREFIX) + "[0-9a-f]{16}")
 NEW_FILE_MODE = 0o644
+# A replacement's until it takes the workflow's own, so nobody reads there what the workflow keeps from them.
+REPLACEMENT_MODE = 0o600
 NEW_FOLDER_MODE = 0o755
 
 SYMLINKED = "it is reached through a symlinked folder, which is never followed"
-TAKEN = "something is already at the path, and the pack never replaces a name"
+TAKEN = "something is already at the path, and this route never replaces a name"
+CHANGED = "the workflow changed since Fathom read it, so it was left as it is"
+DOTTED = 'it has a segment starting with ".", which is never written'
+SHA256 = re.compile("[0-9a-f]{64}")
 # What a link that cannot be made answers when the filesystem has no hard links, so the move falls back to a rename.
 NO_LINKS = {errno.EPERM, errno.EXDEV, errno.EMLINK, errno.ENOSYS, getattr(errno, "ENOTSUP", errno.EPERM), getattr(errno, "EOPNOTSUPP", errno.EPERM)}
+
+# Held by a move or a delete that `_meets_workflows`, which works on a thread, and by `replace` from its look at the workflow to its rename, so that neither comes in the middle of the other.
+_CHANGING = threading.Lock()
+# How long `replace` leaves ComfyUI's event loop to its other work before it tries for the lock again.
+CHANGING_WAIT_SECONDS = 0.01
 
 
 class Partly(Exception):
@@ -88,24 +109,26 @@ def _entry(pack_dir, path):
     folder, name = path.rsplit("/", 1)
     here = _folder(pack_dir, folder or "/")
     if name.startswith("."):
-        raise Refused(403, 'it has a segment starting with ".", which is never written')
+        raise Refused(403, DOTTED)
     return here, name
 
 
-def _open_folder(folder):
-    """A handle on the folder, refused if it has become a link since it was checked."""
+def _open_folder(folder, parent_fd=None):
+    """A handle on the folder, by its path or by its name in the folder `parent_fd` is a handle on, refused if it has become a link since it was checked."""
     try:
-        return os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW)
+        return os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | os.O_NOFOLLOW, dir_fd=parent_fd)
     except OSError as error:
-        if error.errno in (errno.ELOOP, errno.ENOTDIR) and os.path.islink(folder):
-            raise Refused(403, SYMLINKED) from None
+        if error.errno in (errno.ELOOP, errno.ENOTDIR):
+            found = _lstat(parent_fd, folder)
+            if found is not None and stat.S_ISLNK(found.st_mode):
+                raise Refused(403, SYMLINKED) from None
         raise
 
 
 def _lstat(folder_fd, name):
     try:
         return os.stat(name, dir_fd=folder_fd, follow_symlinks=False)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None
 
 
@@ -124,6 +147,22 @@ def _mode(raw):
     if not 0 <= mode <= 0o777:
         raise Refused(422, "mode is a number of permission bits")
     return mode
+
+
+def _meets_workflows(pack_dir, entries):
+    """Whether an entry, by its folder's real path, is the workflows folder, lies below it, or holds it, as a folder that is moved may. Nothing else is ever a workflow `replace` puts bytes in place of."""
+    workflows = served_workflows(pack_dir)
+    if workflows is None:
+        return False
+    top = os.path.realpath(workflows)
+    paths = [os.path.join(os.path.realpath(folder), name) for folder, name in entries]
+    return any(_under(path, top) is not None or _under(top, path) is not None for path in paths)
+
+
+def _changing(pack_dir, work, *entries):
+    """Moves or deletes the entries, with the lock held where one of them meets the workflows folder. Run on a thread, never on ComfyUI's event loop."""
+    with _CHANGING if _meets_workflows(pack_dir, entries) else contextlib.nullcontext():
+        return work(*entries)
 
 
 async def _body(request):
@@ -149,8 +188,8 @@ class _Folders:
     def __init__(self):
         self.fds = []
 
-    def open(self, folder):
-        fd = _open_folder(folder)
+    def open(self, folder, parent_fd=None):
+        fd = _open_folder(folder, parent_fd)
         self.fds.append(fd)
         return fd
 
@@ -169,13 +208,18 @@ class _Folders:
 # ---------- write ----------
 
 
+def _make_temp(fd, mode):
+    """A new file under a hidden name of its own in the folder: the name, and a handle to write it through."""
+    temp = TEMP_PREFIX + secrets.token_hex(8)
+    return temp, os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=fd)
+
+
 def _begin_write(folder, name, mode):
     folders = _Folders()
     try:
         fd = folders.open(folder)
         _refuse_taken(fd, name)
-        temp = TEMP_PREFIX + secrets.token_hex(8)
-        file_fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=fd)
+        temp, file_fd = _make_temp(fd, mode)
     except BaseException:
         folders.close()
         raise
@@ -260,6 +304,141 @@ async def _write(request, pack_dir):
         folders.close()
 
 
+# ---------- replace ----------
+
+
+def _open_workflow(folders, pack_dir, path):
+    """A handle on the folder holding the workflow at `path`, and the workflow's name. Opened from the workflows folder down, a folder at a time, so one that becomes a link at any moment is refused rather than followed."""
+    folder, name = _entry(pack_dir, path)
+    workflows = served_workflows(pack_dir)
+    top = None if workflows is None else os.path.realpath(workflows)
+    below = None if top is None else _under(folder, top)
+    if below is None:
+        raise Refused(403, "it is outside ComfyUI's workflows folder, and nothing else is ever replaced")
+    # `resolve` looks for a dot name only below the first of its directories that holds the path, and that may be a model folder inside a dot folder of this one.
+    if _dotted(below):
+        raise Refused(403, DOTTED)
+    if not name.lower().endswith(".json"):
+        raise Refused(403, "it is not a workflow, whose name ends in .json, and nothing else is ever replaced")
+    try:
+        fd = folders.open(top)
+        for part in below.split("/") if below else []:
+            fd = folders.open(part, fd)
+    except (FileNotFoundError, NotADirectoryError):
+        raise Refused(409, CHANGED, "CHANGED") from None
+    return fd, name
+
+
+def _as_read(fd, name, sha256):
+    """The stat of the workflow `name` in the folder, refused with `CHANGED` unless the bytes it holds now are the ones with this SHA-256."""
+    try:
+        file_fd = _open_file(name, fd)
+    except FileNotFoundError:
+        raise Refused(409, CHANGED, "CHANGED") from None
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise Refused(403, "it is a symlink, which this route never follows") from None
+        raise
+    try:
+        hasher = hashlib.sha256()
+        while _feed(file_fd, (hasher,)):
+            pass
+        if hasher.hexdigest() != sha256:
+            raise Refused(409, CHANGED, "CHANGED")
+        return os.fstat(file_fd)
+    finally:
+        os.close(file_fd)
+
+
+def _write_beside(pack_dir, path, sha256, data):
+    """Writes the new bytes, whole and on disk, under a hidden name beside the workflow, and nothing where it is not as it was read."""
+    folders = _Folders()
+    try:
+        fd, name = _open_workflow(folders, pack_dir, path)
+        _as_read(fd, name, sha256)
+        temp, file_fd = _make_temp(fd, REPLACEMENT_MODE)
+        folders.fds.append(file_fd)
+        try:
+            _write_all(file_fd, data)
+            os.fsync(file_fd)
+        except BaseException:
+            _drop_temp(fd, temp)
+            raise
+    except BaseException:
+        folders.close()
+        raise
+    return folders, fd, temp, file_fd
+
+
+def _keep_owner(file_fd, old):
+    """Gives the new file the workflow's owner and group, else its group alone, else leaves it as it came, as far as the system allows it."""
+    for owner in (old.st_uid, -1):
+        try:
+            return os.fchown(file_fd, owner, old.st_gid)
+        except OSError:
+            pass  # Only root may give a file to another user, or to a group ComfyUI's user is not in.
+
+
+def _put_in_place(folders, pack_dir, path, sha256, fd, temp, file_fd):
+    """Renames the new file over the workflow, with the workflow's owner, group, mode and time, only while the path still leads to that folder and the workflow there is as it was read. Run on ComfyUI's event loop with the lock held, so nothing of ComfyUI's or the pack's comes between."""
+    now_fd, name = _open_workflow(folders, pack_dir, path)
+    if not os.path.samestat(os.fstat(now_fd), os.fstat(fd)):
+        raise Refused(409, CHANGED, "CHANGED")
+    old = _as_read(fd, name, sha256)
+    _keep_owner(file_fd, old)
+    # After the owner, since a change of owner can clear bits of the mode.
+    os.fchmod(file_fd, stat.S_IMODE(old.st_mode))
+    os.utime(file_fd, ns=(old.st_atime_ns, old.st_mtime_ns))
+    os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
+
+
+async def _replace(request, pack_dir):
+    """Puts the request's body in place of the workflow at `?path=`, only while its bytes are the ones whose hex SHA-256 is `?sha256=`: `{"bytes": n}` once it is done, or `CHANGED`."""
+    path, sha256 = request.query.get("path"), request.query.get("sha256")
+    if path is None:
+        raise Refused(422, "the path is asked for as ?path=")
+    if sha256 is None or not SHA256.fullmatch(sha256):
+        raise Refused(422, "the hex SHA-256 of the bytes that were read is asked for as ?sha256=")
+    data = await request.read()
+    folders, fd, temp, file_fd = await _off_loop(_write_beside, pack_dir, path, sha256, data)
+    try:
+        # Tried for again and again rather than waited for: a delete in the workflows folder may hold it for seconds on a slow disk, and ComfyUI's event loop must go on.
+        while not _CHANGING.acquire(blocking=False):
+            await asyncio.sleep(CHANGING_WAIT_SECONDS)
+        # Nothing is awaited from here on: ComfyUI's own save of the workflow comes before all of it or after.
+        try:
+            if not connected(request):
+                raise Refused(499, "Fathom went before the new file was whole on disk, so the workflow was left as it is", "GONE")
+            _put_in_place(folders, pack_dir, path, sha256, fd, temp, file_fd)
+        finally:
+            _CHANGING.release()
+    except BaseException:
+        _drop_temp(fd, temp)
+        raise
+    finally:
+        folders.close()
+    return web.json_response({"bytes": len(data)})
+
+
+def _clear_leftovers(pack_dir):
+    """Removes each hidden file a ComfyUI that died in a write left in the workflows folder. Done as the pack is loaded, when no request can be writing one."""
+    workflows = served_workflows(pack_dir)
+    if workflows is None:
+        return
+    try:
+        # `fwalk` goes through no link, and each folder is a handle, so none that becomes one is gone through either.
+        for _, below, files, fd in os.fwalk(os.path.realpath(workflows)):
+            below[:] = [name for name in below if not name.startswith(".")]
+            for name in files:
+                found = _lstat(fd, name) if TEMP_NAME.fullmatch(name) else None
+                if found is not None and stat.S_ISREG(found.st_mode):
+                    _drop_temp(fd, name)
+    except FileNotFoundError:
+        pass  # Nobody has saved a workflow yet.
+    except OSError as error:
+        log.warning("Fathom node pack: could not look for what an unfinished write left in %s (%s)", workflows, error.strerror)
+
+
 # ---------- rename ----------
 
 
@@ -313,7 +492,7 @@ async def _moved(request, pack_dir, move):
     body = await _body(request)
     source = _entry(pack_dir, body.get("from"))
     target = _entry(pack_dir, body.get("to"))
-    await _off_loop(move, source, target)
+    await _off_loop(_changing, pack_dir, move, source, target)
     return web.json_response({})
 
 
@@ -402,7 +581,7 @@ class _NotPlaced(Exception):
 async def _unlink(request, pack_dir):
     """Removes a file or link; one already gone, or in a folder that has gone, is not a failure."""
     body = await _body(request)
-    await _off_loop(_unlink_entry, _entry(pack_dir, body.get("path")))
+    await _off_loop(_changing, pack_dir, _unlink_entry, _entry(pack_dir, body.get("path")))
     return web.json_response({})
 
 
@@ -422,7 +601,7 @@ async def _unlink_placed_route(request, pack_dir):
     entry = _entry(pack_dir, body.get("path"))
     size, mtime = _count(body, "size"), _count(body, "mtime")
     try:
-        done = await _off_loop(_unlink_placed, entry, size, mtime)
+        done = await _off_loop(_changing, pack_dir, functools.partial(_unlink_placed, size=size, mtime=mtime), entry)
     except _NotPlaced as not_placed:
         return web.json_response({"error": str(not_placed), "code": "NOT_PLACED", "found": not_placed.found}, status=409)
     return web.json_response({"done": done})
@@ -470,6 +649,7 @@ async def _mkdirs(request, pack_dir):
 ROUTES = {
     "mkdirs": _mkdirs,
     "write": _write,
+    "replace": _replace,
     "rename": _rename,
     "rename-folder": _rename_folder_route,
     "unlink": _unlink,
@@ -500,6 +680,7 @@ def _answer_failure(error):
 
 
 def register(routes, pack_dir):
-    """Adds every write route to ComfyUI's route table, each POST only and each behind the signature, `write`'s over the body it streams."""
+    """Adds every write route to ComfyUI's route table, each POST only and each behind the signature, `write`'s over the body it streams, once what a ComfyUI that died in a write left is cleared."""
+    _clear_leftovers(pack_dir)
     for name, handler in ROUTES.items():
         routes.post(f"{PREFIX}/{name}")(pack_trust.guard(pack_dir, handler, _answer_failure, streamed=name == "write"))
