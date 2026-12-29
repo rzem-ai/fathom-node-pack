@@ -2,7 +2,7 @@
 
 Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, puts new bytes in place of a workflow saved here through (`replace`), and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
 
-This copy is pack a0c005798c655570, published with Fathom v0.528.1. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
+This copy is pack bd122092c029cc94, published with Fathom v0.541.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
 
 ## Install
 

@@ -21,8 +21,7 @@ def _headers():
     return {"Authorization": f"Key {keys.provider_key('FAL_KEY')}", "Accept": "application/json"}
 
 
-def upload(png):
-    headers = _headers()
+def upload(png, headers):
     target = transport.request_json("POST", STORAGE, headers, {"content_type": "image/png", "file_name": "reference.png"}, "fal storage initiate")
     transport.request("PUT", transport.https_only(target["upload_url"], "fal storage"), {"Content-Type": "image/png"}, png, "fal storage upload")
     return transport.https_only(target["file_url"], "fal storage")
@@ -41,12 +40,13 @@ def output_urls(result):
 
 def run(endpoint, arguments, reference_pngs=(), reference_field="image_urls", reference_list=None, report=None):
     """The endpoint's images as files. A `report` dict is given the seed fal used and whether it flagged each image as unsafe."""
+    # Read once, so that a call goes on with the key it started with, whatever becomes of the source's switch.
     headers = _headers()
     stages = progress.Stages()
     stages.submitting()
     endpoint = endpoint.strip().strip("/")
     if reference_pngs:
-        urls = [upload(png) for png in reference_pngs]
+        urls = [upload(png, headers) for png in reference_pngs]
         arguments = {**arguments, reference_field: urls if as_list(reference_field, reference_list) else urls[0]}
     queued = transport.request_json("POST", f"{QUEUE}/{endpoint}", headers, arguments, f"fal {endpoint} submit", body_in_error=True)
     status_url = queued.get("status_url") or f"{QUEUE}/{endpoint}/requests/{queued['request_id']}/status"

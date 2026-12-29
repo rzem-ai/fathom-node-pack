@@ -2,25 +2,29 @@
 
 A Pack config names the proxies a fetch may go through (`proxies`, each `type` http, https or socks5 with `host`, `port`
 and optional `username` and `password`), NordVPN's service credentials (`nordvpn`) and the source keys (`keys`:
-`civitai`, `huggingface`, `fal`, `replicate`), and, from a Fathom with a tailnet listener, where the Fathom nodes reach it
-(`fathom`: `url` and the pack `credential` they send, FTH-217; `fathom_access`). Fathom sends it in a signed `PUT /fathom/v2/config` whose body is
-`{"v": 1, "epk", "nonce", "ct", "fingerprint"}`: `epk` an ephemeral X25519 public key, `nonce` 12 bytes and `ct` the
-AES-256-GCM ciphertext with its 16-byte tag, each base64, under the key HKDF-SHA256 derives from the X25519 shared secret
-of the ephemeral key and the pack's key (salt the ephemeral key then the pack's public key, raw; info
-`fathom-pack-config-v1`; 32 bytes), with AAD `fathom-pack-config-v1:<base64 Fathom key>`; and `fingerprint` the hex
+`civitai`, `huggingface`, `fal`, `replicate`) with, where any source is switched off in that Fathom, `off`, the names of
+those, whose nodes are then refused (FTH-358; `keys.py`), and, from a Fathom with a tailnet listener, where the Fathom nodes
+reach it (`fathom`: `url` and the pack `credential` they send, FTH-217; `fathom_access`). Fathom sends it in a signed
+`PUT /fathom/v2/config` whose body is `{"v": 1, "epk", "nonce", "ct", "fingerprint"}`: `epk` an ephemeral X25519 public
+key, `nonce` 12 bytes and `ct` the AES-256-GCM ciphertext with its 16-byte tag, each base64, under the key HKDF-SHA256
+derives from the X25519 shared secret of the ephemeral key and the pack's key (salt the ephemeral key then the pack's
+public key, raw; info `fathom-pack-config-v1`; 32 bytes), with AAD `fathom-pack-config-v1:<base64 Fathom key>`; and `fingerprint` the hex
 HMAC-SHA256 of the plaintext under a key Fathom derives from its own private key, which the pack cannot check and only
 reports back. The pack keeps a body only if it opens under its key, and stores it as sent, sealed, owner-only, at
 `configs/<hex SHA-256 of the Fathom's raw key>.json` beside the authorised keys file.
 
 A fetch opens, for that fetch alone, the Pack config of the Fathom that signed it; `POST /fathom/v2/config/hold` opens
 it and holds it in memory for the fal and Replicate nodes (`keys.py`) until another Fathom holds its own or ComfyUI
-restarts. Either answers 409 CONFIG_OUT_OF_DATE when the pack holds none for that Fathom or the request's
-`X-Fathom-Config-Fingerprint` is not the one it holds. Opened values are returned to the one caller and never logged or
-answered.
+restarts, and a config that the same Fathom sends meanwhile takes its place at once. Either answers 409 CONFIG_OUT_OF_DATE
+when the pack holds none for that Fathom or the request's `X-Fathom-Config-Fingerprint` is not the one it holds, a hold
+also where the config was replaced while it was being opened, so that an older one is never put back. One that cannot be
+stored, as on a full disk, still takes the place of the one held, and an older one that is stored goes. Opened values are
+returned to the one caller and never logged or answered.
 """
 
 import base64
 import binascii
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -170,7 +174,11 @@ def _checked(plain):
     keys = plain.get("keys", {})
     if not isinstance(keys, dict) or not all(_credential(keys.get(name)) for name in KEY_NAMES):
         raise Invalid()
-    checked = {"proxies": proxies, "nordvpn": nordvpn, "keys": {name: keys[name] for name in KEY_NAMES if keys.get(name)}}
+    off = plain.get("off", [])
+    if not isinstance(off, list) or not all(isinstance(name, str) for name in off):
+        raise Invalid()
+    # A name this pack does not know is a later Fathom's, and says nothing of the sources it does.
+    checked = {"proxies": proxies, "nordvpn": nordvpn, "keys": {name: keys[name] for name in KEY_NAMES if keys.get(name)}, "off": [name for name in KEY_NAMES if name in off]}
     fathom = plain.get("fathom")
     if fathom is not None:
         url, credential = (fathom.get("url"), fathom.get("credential")) if isinstance(fathom, dict) else (None, None)
@@ -194,7 +202,7 @@ def open_plaintext(body, fathom_key, private=None):
 
 
 def opened(body, fathom_key):
-    """A sealed body opened for its one caller: `{"proxies", "nordvpn", "keys"}`, and `fathom` where it carries one. Raises `Invalid`."""
+    """A sealed body opened for its one caller: `{"proxies", "nordvpn", "keys", "off"}`, and `fathom` where it carries one. Raises `Invalid`."""
     try:
         plain = json.loads(open_plaintext(body, fathom_key).decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -229,38 +237,54 @@ def held_fingerprint(fathom_key):
     return None if body is None else body["fingerprint"]
 
 
-def drop(fathom_key):
-    """Forgets the Fathom's Pack config, on disk and held."""
+def _unstore(fathom_key):
     path = _path_for(fathom_key)
     if path is not None:
-        try:
+        with contextlib.suppress(FileNotFoundError):
             os.remove(path)
-        except FileNotFoundError:
-            pass
+
+
+def drop(fathom_key):
+    """Forgets the Fathom's Pack config, on disk and held."""
+    _unstore(fathom_key)
     if _HELD["fathom"] == fathom_key:
         _HELD.update(fathom=None, config=None)
 
 
 def _store(fathom_key, body):
-    pack_trust.write_atomically(_path_for(fathom_key), json.dumps(body, separators=(",", ":")).encode("utf-8"))
+    """Stores the sealed body in place of the one before it. Where it cannot be stored, one that says something else goes all
+    the same: the Fathom has replaced it, so no hold or fetch may go by it."""
+    try:
+        pack_trust.write_atomically(_path_for(fathom_key), json.dumps(body, separators=(",", ":")).encode("utf-8"))
+    except OSError:
+        if held_fingerprint(fathom_key) != body["fingerprint"]:
+            with contextlib.suppress(OSError):
+                _unstore(fathom_key)
+        raise
+
+
+def _asked_for(request):
+    """The sealed body stored for the Fathom that signed `request`. Raises `OutOfDate` where there is none, or the request's
+    fingerprint is missing or not that body's."""
+    body = stored(pack_trust.signed_of(request).raw_key)
+    sent = request.headers.get(FINGERPRINT_HEADER)
+    if body is None or sent is None or not hmac.compare_digest(sent.encode("utf-8", "replace"), body["fingerprint"].encode("ascii")):
+        raise OutOfDate()
+    return body
 
 
 def for_request(request):
     """The Pack config of the Fathom that signed `request`, opened for this request alone. Raises `OutOfDate` where the
     pack holds none for it, or the request's fingerprint is missing or not the one held."""
-    fathom_key = pack_trust.signed_of(request).raw_key
-    body = stored(fathom_key)
-    sent = request.headers.get(FINGERPRINT_HEADER)
-    if body is None or sent is None or not hmac.compare_digest(sent.encode("utf-8", "replace"), body["fingerprint"].encode("ascii")):
-        raise OutOfDate()
     try:
-        return opened(body, fathom_key)
+        return opened(_asked_for(request), pack_trust.signed_of(request).raw_key)
     except Invalid:
         # Held but no longer opening, as after the pack's key was made again: Fathom sends it again.
         raise OutOfDate() from None
 
 
-# The Pack config `config/hold` last opened, and whose it is, held in memory alone until ComfyUI restarts.
+# The Pack config `config/hold` last opened, or the one the same Fathom has sent since, and whose it is, held in memory
+# alone until ComfyUI restarts.
 _HELD = {"fathom": None, "config": None}
 
 
@@ -273,13 +297,14 @@ def held():
 
 
 async def _put_config(request, pack_dir):
-    """Keeps the sealed Pack config the request carries for the Fathom that signed it, once it opens under the pack's key."""
+    """Keeps the sealed Pack config the request carries for the Fathom that signed it, once it opens under the pack's key, and
+    holds it in place of the one held for that same Fathom."""
     fathom_key = pack_trust.signed_of(request).raw_key
     try:
         body = json.loads(await request.read())
     except ValueError:
         raise Invalid() from None
-    await _off_loop(opened, body, fathom_key)
+    config = await _off_loop(opened, body, fathom_key)
     epk, nonce, ct, fingerprint_hex = _form(body)
     kept = {"v": FORMAT, "epk": body["epk"], "nonce": body["nonce"], "ct": body["ct"], "fingerprint": fingerprint_hex}
     # Under the lock trust/remove takes, and only while the Fathom is still trusted, so a removal never leaves its config behind.
@@ -287,6 +312,9 @@ async def _put_config(request, pack_dir):
         keys = pack_trust.trusted_keys()
         if pack_trust.signed_of(request).key not in keys:
             raise pack_trust.TrustRefused(403, "this pack no longer trusts the key the request was signed with", "NOT_TRUSTED", window_open=pack_trust.window_open(keys), trusts_any=bool(keys))
+        # Held before it is stored, so that one that cannot be, as with a full disk, leaves no older key in use.
+        if _HELD["fathom"] == fathom_key:
+            _HELD["config"] = config
         await _off_loop(_store, fathom_key, kept)
     return web.json_response({"fingerprint": fingerprint_hex})
 
@@ -299,6 +327,8 @@ async def _hold(request, pack_dir):
         keys = pack_trust.trusted_keys()
         if pack_trust.signed_of(request).key not in keys:
             raise pack_trust.TrustRefused(403, "this pack no longer trusts the key the request was signed with", "NOT_TRUSTED", window_open=pack_trust.window_open(keys), trusts_any=bool(keys))
+        # Another may have been stored since that one was opened, and an older one is never held over it.
+        await _off_loop(_asked_for, request)
         _HELD.update(fathom=pack_trust.signed_of(request).raw_key, config=config)
     return web.json_response({"held": True})
 

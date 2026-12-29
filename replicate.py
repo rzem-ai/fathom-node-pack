@@ -26,13 +26,12 @@ def _headers():
     return {"Authorization": f"Bearer {keys.provider_key('REPLICATE_API_TOKEN')}", "Accept": "application/json"}
 
 
-def reference_url(png):
+def reference_url(png, headers):
     if len(png) < DATA_URL_LIMIT:
         return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
     boundary = uuid.uuid4().hex
     body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"content\"; filename=\"reference.png\"\r\nContent-Type: image/png\r\n\r\n").encode() + png + f"\r\n--{boundary}--\r\n".encode()
-    headers = {**_headers(), "Content-Type": f"multipart/form-data; boundary={boundary}"}
-    uploaded = json.loads(transport.request("POST", f"{API}/files", headers, body, "Replicate files upload"))
+    uploaded = json.loads(transport.request("POST", f"{API}/files", {**headers, "Content-Type": f"multipart/form-data; boundary={boundary}"}, body, "Replicate files upload"))
     return transport.https_only(uploaded["urls"]["get"], "Replicate files")
 
 
@@ -46,12 +45,13 @@ def output_urls(output):
 
 def run(model, version, input_values, reference_pngs=(), reference_field="input_images", reference_list=None, report=None):
     """The model's images as files. A `report` dict is given the seed the prediction's logs say it used; Replicate flags no unsafe image."""
+    # Read once, so that a call goes on with the key it started with, whatever becomes of the source's switch.
     headers = _headers()
     stages = progress.Stages()
     stages.submitting()
     model = model.strip().strip("/")
     if reference_pngs:
-        urls = [reference_url(png) for png in reference_pngs]
+        urls = [reference_url(png, headers) for png in reference_pngs]
         input_values = {**input_values, reference_field: urls if fal.as_list(reference_field, reference_list) else urls[0]}
     version = version.strip()
     if not version:
