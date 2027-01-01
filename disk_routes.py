@@ -33,6 +33,7 @@ import stat
 import struct
 import sys
 import time
+import urllib.parse
 
 from aiohttp import web
 
@@ -111,14 +112,14 @@ class BadHeader(Exception):
 
 log = logging.getLogger("fathom_nodes")
 
-def in_comfyui_folders(path):
-    """Whether `path`, as written or as it really is, lies in a folder ComfyUI, its API or a node pack can write: ComfyUI's
+def in_comfyui_folders(*paths):
+    """For each path in turn, whether it, as written or as it really is, lies in a folder ComfyUI, its API or a node pack can write: ComfyUI's
     own folder, its models directory and each folder type's directories (`custom_nodes` among them), or its user, input,
     output or temp directory, the user directory holding its settings and `/userdata`. Outside ComfyUI, none."""
     models_dir, folders, own = comfyui_folders()
     places = [models_dir, own.get("base"), *(own.get(name) for name in COMFYUI_OWN), *(each for paths in folders.values() for each in paths)]
     plain = {form for place in map(_plain_dir, places) if place for form in _forms(place)}
-    return any(_under(form, place) is not None for form in _forms(path) for place in plain)
+    return [any(_under(form, place) is not None for form in _forms(path) for place in plain) for path in paths]
 
 
 def comfyui_folders():
@@ -174,7 +175,8 @@ def _comfyui_roots(pack_dir):
     listed = [models_dir] + [path for name, paths in folders.items() if name in MODEL_TYPES for path in paths]
     found = []
     for path in map(_plain_dir, listed):
-        if path is None or kept_out(path) or any(_under(path, root) is not None for root in found):
+        # `kept_out` last, as it finds real paths on disk.
+        if path is None or any(_under(path, root) is not None for root in found) or kept_out(path):
             continue
         found.append(path)
     return found
@@ -633,14 +635,18 @@ def _read_at(fd, offset, size):
 
 
 async def _bytes(request, pack_dir):
-    """The file's bytes, streamed, all of them or one `Range`; with `?identity=`, only while it is still that file."""
+    """The file's bytes, streamed, all of them or one `Range`; with `?identity=`, only while it is still that file. The answer names the
+    file's real path, percent-encoded, as `X-Fathom-Real`, so that Fathom can tell a file from a link to one without asking for its stat (FTH-346)."""
     _, real = resolve(pack_dir, _asked(request), follow_last=True)
     _no_dot_below(pack_dir, real)
     _not_the_packs(pack_dir, real)
     fd, found = await _off_loop(_open_for_bytes, real, request.query.get("identity"))
     try:
         first, count, ranged = _range(request, found.st_size)
-        headers = {"Content-Type": "application/octet-stream", "Content-Length": str(count), "X-Fathom-Identity": _identity(found), "X-Fathom-Mtime": str(found.st_mtime_ns // 1_000_000_000)}
+        headers = {
+            "Content-Type": "application/octet-stream", "Content-Length": str(count), "X-Fathom-Identity": _identity(found),
+            "X-Fathom-Mtime": str(found.st_mtime_ns // 1_000_000_000), "X-Fathom-Real": urllib.parse.quote(os.fsencode(real)),
+        }
         if ranged:
             headers["Content-Range"] = f"bytes {first}-{first + count - 1}/{found.st_size}"
         response = _stream(status=206 if ranged else 200, headers=headers)

@@ -188,8 +188,8 @@ def _check_safe():
     if path is None:
         raise _unsafe("", "no_home", f"no home folder gives the pack a place for its authorised keys file, so it serves nothing signed: start ComfyUI with {KEYS_FILE_ENV} naming one")
     folder = os.path.dirname(path)
-    for each in (path, folder):
-        if in_comfyui_folders(each):
+    for each, is_inside in zip((path, folder), in_comfyui_folders(path, folder)):
+        if is_inside:
             raise _unsafe(each, "in_comfyui", f"the pack's authorised keys file {path} lies in a folder ComfyUI can write, so the pack serves nothing signed: move it to {DEFAULT_KEYS_FILE}, outside ComfyUI's folders")
     try:
         found = os.stat(folder)
@@ -216,7 +216,7 @@ def _check_safe():
         found = os.stat(configs)
     except FileNotFoundError:
         return
-    if in_comfyui_folders(configs):
+    if in_comfyui_folders(configs)[0]:
         raise _unsafe(configs, "in_comfyui", f"the pack's Pack configs folder {configs} lies in a folder ComfyUI can write, so the pack serves nothing signed: remove it and restart ComfyUI")
     if not stat.S_ISDIR(found.st_mode):
         raise _unsafe(configs, "not_folder", f"the pack's Pack configs folder {configs} is not a folder, so the pack serves nothing signed: remove it and restart ComfyUI")
@@ -402,14 +402,16 @@ def _load_pack_key(path):
     return X25519PrivateKey.from_private_bytes(raw)
 
 
-def pack_private_key():
-    """The pack's X25519 private key, made on first need, or None without cryptography or a safe place for it."""
+def pack_private_key(checked=False):
+    """The pack's X25519 private key, made on first need, or None without cryptography or a safe place for it. `checked`
+    where `_check_safe` has just passed for the request, so its place is not looked at again (FTH-346)."""
     if not available():
         return None
-    try:
-        _check_safe()
-    except TrustRefused:
-        return None
+    if not checked:
+        try:
+            _check_safe()
+        except TrustRefused:
+            return None
     path = pack_key_path()
     held = _PACK_KEYS.get(path)
     if held is None:
@@ -424,13 +426,13 @@ def pack_private_key():
     return held
 
 
-def pack_key_raw():
-    private = pack_private_key()
+def pack_key_raw(checked=False):
+    private = pack_private_key(checked)
     return None if private is None else private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
 
 
-def pack_key_text():
-    raw = pack_key_raw()
+def pack_key_text(checked=False):
+    raw = pack_key_raw(checked)
     return None if raw is None else key_text(raw)
 
 
@@ -622,17 +624,17 @@ def signed_of(request):
 # ---------- the guard ----------
 
 
-def with_pack_key(response):
-    """`response` carrying the pack's public key, where the pack has one and the answer has not gone yet."""
-    text = pack_key_text()
-    if text is not None and not response.prepared:
+def with_pack_key(response, checked=False):
+    """`response` carrying the pack's public key, where the pack has one and the answer has not gone yet. `checked` is as `pack_private_key` takes it."""
+    text = None if response.prepared else pack_key_text(checked)
+    if text is not None:
         response.headers[PACK_KEY_HEADER] = text
     return response
 
 
 def stream_response(**kwargs):
-    """A streamed answer, carrying the pack's public key as every answer does."""
-    return with_pack_key(web.StreamResponse(**kwargs))
+    """A streamed answer, carrying the pack's public key as every answer does. Made only by a route behind `guard`, whose check has passed."""
+    return with_pack_key(web.StreamResponse(**kwargs), checked=True)
 
 
 def _unexpected(error):
@@ -671,7 +673,8 @@ def guard(pack_dir, handler, failed=_unexpected, streamed=False, unsigned=None, 
             response = await _settled(signed, refused.answer)
         except Exception as error:  # noqa: BLE001  Answered by `failed`, so no traceback goes back to the caller.
             response = await _settled(signed, _failed_answer, failed, error)
-        return with_pack_key(response)
+        # `check` answered only once `_check_safe` had passed for this request.
+        return with_pack_key(response, checked=signed is not None)
 
     return route
 

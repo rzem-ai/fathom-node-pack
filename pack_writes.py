@@ -22,7 +22,7 @@ disk and only while Fathom is still connected, so a write that fails, is cut sho
 on leaves nothing under the target's name; the temporary file is removed, and a ComfyUI that dies mid-write leaves only
 it, which no scan catalogues.
 
-`replace` alone puts bytes in place of a file, and only of a workflow saved in ComfyUI: a name ending in `.json`, in any case, in the workflows folder or a folder below it, so never a model file (FTH-332). It takes the workflow's path, the SHA-256 of the bytes Fathom read, and the new bytes as its body, held to `pack_trust.BODY_MAX` as every signed body but `write`'s is. The new bytes are written under a hidden name beside the workflow first. Then, on ComfyUI's event loop and with nothing awaited in between, the workflow is read again, the new file takes its owner and group, its mode and its modification time, to the nanosecond, and is renamed over it. ComfyUI saves, moves and deletes a workflow on that loop with nothing awaited either (`app/user_manager.py`), so nothing it does to one can fall between the look and the rename. This pack's own moves and deletes work on threads, so each of them that is in the workflows folder, or moves a folder holding it, and the look with the rename, holds one lock, `_CHANGING`, which is never waited for on the loop. A move or a delete of anything else, which may be a large model on a slow disk, holds nothing up. The owner and group are kept, both, else the group alone, else neither, as far as the system lets ComfyUI's user give them, so a workflow a person could open stays one they can. The time is kept because ComfyUI's frontend drops an unsaved edit older than the file. A workflow that no longer holds the bytes Fathom read, or is no longer there, is refused with `CHANGED` and left as it is. The folder holding it is opened from the workflows folder down, never through a link, and again on the loop, where it must still be the same folder.
+`replace` alone puts bytes in place of a file, and only of a workflow saved in ComfyUI: a name ending in `.json`, in any case, in the workflows folder or a folder below it, so never a model file (FTH-332). It takes the workflow's path, the SHA-256 of the bytes Fathom read, and the new bytes as its body, held to `pack_trust.BODY_MAX` as every signed body but `write`'s is. The new bytes are written under a hidden name beside the workflow first. Then, on ComfyUI's event loop and with nothing awaited in between, the workflow is read again, the new file takes its owner and group, its mode and its modification time, to the nanosecond, and is renamed over it. ComfyUI saves, moves and deletes a workflow on that loop with nothing awaited either (`app/user_manager.py`), so nothing it does to one can fall between the look and the rename. This pack's own moves and deletes work on threads, so each of them that is in the workflows folder, or moves a folder holding it, and the look with the rename, holds one lock, `_CHANGING`, which is never waited for on the loop. A move or a delete of anything else, which may be a large model on a slow disk, holds nothing up. The owner and group are kept, both, else the group alone, else neither, as far as the system lets ComfyUI's user give them, so a workflow a person could open stays one they can. The time is kept because ComfyUI's frontend drops an unsaved edit older than the file. Where the new bytes are as many as the old, it is set a nanosecond apart, within the same millisecond, which is all the frontend compares: ComfyUI serves a workflow with an ETag made of its time and its size, by which a browser would else go on with the old bytes from its cache (FTH-344). A workflow that no longer holds the bytes Fathom read, or is no longer there, is refused with `CHANGED` and left as it is. The folder holding it is opened from the workflows folder down, never through a link, and again on the loop, where it must still be the same folder.
 
 A ComfyUI that dies in a write leaves its hidden file. Those in the workflows folder are removed as the pack is loaded again, the pack's own alone and never through a link.
 
@@ -67,6 +67,7 @@ NO_LINKS = {errno.EPERM, errno.EXDEV, errno.EMLINK, errno.ENOSYS, getattr(errno,
 _CHANGING = threading.Lock()
 # How long `replace` leaves ComfyUI's event loop to its other work before it tries for the lock again.
 CHANGING_WAIT_SECONDS = 0.01
+NANOSECONDS_IN_A_MILLISECOND = 1_000_000
 
 
 class Partly(Exception):
@@ -379,6 +380,14 @@ def _keep_owner(file_fd, old):
             pass  # Only root may give a file to another user, or to a group ComfyUI's user is not in.
 
 
+def _time_after(old, size):
+    """The modification time, in nanoseconds, of `size` bytes put in place of a workflow whose stat was `old`: the same, or for as many bytes the next nanosecond of the same millisecond, its first after its last, so that ComfyUI serves them with another ETag (FTH-344)."""
+    if size != old.st_size:
+        return old.st_mtime_ns
+    start = old.st_mtime_ns - old.st_mtime_ns % NANOSECONDS_IN_A_MILLISECOND
+    return start + (old.st_mtime_ns - start + 1) % NANOSECONDS_IN_A_MILLISECOND
+
+
 def _put_in_place(folders, pack_dir, path, sha256, fd, temp, file_fd):
     """Renames the new file over the workflow, with the workflow's owner, group, mode and time, only while the path still leads to that folder and the workflow there is as it was read. Run on ComfyUI's event loop with the lock held, so nothing of ComfyUI's or the pack's comes between."""
     now_fd, name = _open_workflow(folders, pack_dir, path)
@@ -388,7 +397,7 @@ def _put_in_place(folders, pack_dir, path, sha256, fd, temp, file_fd):
     _keep_owner(file_fd, old)
     # After the owner, since a change of owner can clear bits of the mode.
     os.fchmod(file_fd, stat.S_IMODE(old.st_mode))
-    os.utime(file_fd, ns=(old.st_atime_ns, old.st_mtime_ns))
+    os.utime(file_fd, ns=(old.st_atime_ns, _time_after(old, os.fstat(file_fd).st_size)))
     os.replace(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
 
 
