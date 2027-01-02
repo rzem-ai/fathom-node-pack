@@ -199,6 +199,13 @@ def roots(pack_dir):
     return [root for root in listed if isinstance(root, str) and root.startswith("/") and os.path.normpath(root) == root and not kept_out(root)]
 
 
+def loaders(held):
+    """The directories each of ComfyUI's own model folder types reads, in the order ComfyUI searches them, absolute and normalised,
+    leaving out every one that is not at or under one of `held`, the directories the pack serves (FTH-334)."""
+    _, folders, _ = comfyui_folders()
+    return {name: [path for path in map(_plain_dir, paths) if path and any(_under(path, root) is not None for root in held)] for name, paths in folders.items() if name in MODEL_TYPES}
+
+
 def workflows_dir():
     """The workflows folder of ComfyUI's default user, under the user directory ComfyUI reports, or None outside ComfyUI."""
     try:
@@ -391,9 +398,10 @@ async def _version_unsigned(request, pack_dir):
 
 
 async def _version(request, pack_dir):
+    held = roots(pack_dir)
     return web.json_response({
         **_introduced(),
-        "routes": ROUTE_VERSION, "writes": WRITES_VERSION, "replace": REPLACE_VERSION, "fetch": FETCH_VERSION, "roots": roots(pack_dir), "workflows": workflows_dir(),
+        "routes": ROUTE_VERSION, "writes": WRITES_VERSION, "replace": REPLACE_VERSION, "fetch": FETCH_VERSION, "roots": held, "loaders": loaders(held), "workflows": workflows_dir(),
         "workflows_served": served_workflows(pack_dir) is not None,
         "blake3": blake3 is not None, "pack": pack_version(pack_dir) or None, "pushed_copy": _pushed_at_load.get(pack_dir, False),
     })
