@@ -1,8 +1,8 @@
 # Fathom node pack
 
-Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, puts new bytes in place of a workflow saved here through (`replace`), and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
+Fathom's own ComfyUI nodes, in the Fathom category: Fathom fal, Fathom Replicate, Fathom CLIP image embed, Fathom CLIP text embed, and Fathom Load Image, Fathom Load Album and Fathom Save, which bring your Fathom images into a graph and send its results back, and Fathom Krea 2 Fill and Fathom Fill Join, which paint what is under a mask with Krea 2. The pack also adds routes under `/fathom/v2/`, each answering only a Fathom it trusts, that Fathom scans this ComfyUI's models through, writes its model files through, puts new bytes in place of a workflow saved here through (`replace`), and fetches a Download from CivitAI or Hugging Face straight onto this disk through (`fetch` and `fetch-commit`). The fetch routes need Python 3.11 or later and `blake3`; on an older Python the pack serves the rest and Fathom fetches each Download on its own machine.
 
-This copy is pack 7e0b385806aab622, published with Fathom v0.594.1. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
+This copy is pack 2ccb85bc9248b12a, published with Fathom v0.601.0. Its source lives in Fathom's repository at `extensions/comfyui/fathom_nodes`; change it there, not here.
 
 ## Install
 
@@ -63,6 +63,14 @@ Fathom Load Image, Fathom Load Album and Fathom Save let any graph work on your 
 
 Each node's `fathom` widget names the Fathom it reaches, by the label it paired with; it starts on the only one, else the last one to run here. The nodes reach Fathom on its tailnet listener, at the address and with the pack credential its Pack config carries, so there is nothing to enter. They send that credential over plain http only to a tailnet host, an address in 100.64.0.0/10 or a name ending `.ts.net`, and over https otherwise. Where a node stops, it says why in one sentence: a Fathom with no tailnet listener cannot be reached from this ComfyUI, and a refused credential means pairing this ComfyUI again, or taking its new key in Fathom's Settings > Connections.
 
+## Filling a mask with Krea 2
+
+Fathom Krea 2 Fill and Fathom Fill Join paint what is under a mask, or the new area round a picture made larger. They need the AnyPaint LoRA, `krea2_anypaint_rank32.safetensors` from https://huggingface.co/rzem-ai/krea2-anypaint, in any folder under `loras`. Fathom's Compose uses them for a Mask and for Extend on Krea 2 once both are here.
+
+1. Give Fathom Krea 2 Fill the Krea 2 model, its text encoder and VAE, the picture, the mask, white where it is painted anew, and a prompt that describes the whole finished picture. Turn `around_mask` off for a picture made larger.
+2. Connect its `model`, `positive` and `latent` to a KSampler, and `positive` through a ConditioningZeroOut to the KSampler's `negative`.
+3. Decode the result, and connect it and `fill` to Fathom Fill Join, which gives the picture at its own size.
+
 ## Licence
 
-GPL-3.0. The full text is in `LICENSE`.
+GPL-3.0. The full text is in `LICENSE`. `krea2_fill.py` is adapted from three projects under the MIT License, whose notices it carries.
